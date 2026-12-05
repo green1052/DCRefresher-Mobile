@@ -1,7 +1,7 @@
 [versions]
 agp = "9.5.3"
 # The Compose compiler plugin ships with Kotlin; declaring it also sets the Kotlin version AGP builds with.
-kotlin = "2.4.21"
+kotlin = "2.5.0"
 # api and service are released together.
 libxposed = "102.0.0"
 dexkit = "2.3.1"
