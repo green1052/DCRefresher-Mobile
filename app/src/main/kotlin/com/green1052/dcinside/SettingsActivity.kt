@@ -40,6 +40,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
@@ -58,32 +59,26 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.ChevronForward
 import top.yukonga.miuix.kmp.icon.extended.Search
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.window.WindowDialog
 import java.lang.ref.WeakReference
 
-/**
- * 패치 토글, 프레임워크의 원격 프리퍼런스에 기록. 값이 바뀌면 실행 중인 대상 앱이 스스로 종료됨
- * (MainHook 참고). Miuix(HyperOS 스타일 Compose 컴포넌트)로 그림.
- */
 class SettingsActivity : ComponentActivity() {
     private var query by mutableStateOf("")
     private val expanded = mutableStateListOf<String>()
-    /** 서비스나 프리퍼런스 전체가 바뀔 때 증가, 여기서 읽는 모든 값을 다시 읽게 함. */
     private var revision by mutableIntStateOf(0)
-    /** 토글마다 증가, 그룹 개수를 다시 세게 함. */
     private var edits by mutableIntStateOf(0)
     private var prefs: SharedPreferences? = null
     private var dialog by mutableStateOf<Dialog?>(null)
-    // 아직 기록 안 한 타이핑된 옵션 텍스트: 원격 프리퍼런스 apply()마다 대상 앱을 끝내는 IPC라, 텍스트는
-    // 키 입력마다가 아니라 탭 전환·초기화·pause 때 기록.
+    // 원격 apply()마다 대상 앱이 종료되므로 텍스트 입력은 일시정지/갱신 시 일괄 기록.
     private val pendingText = HashMap<String, String>()
-    private val icons = HashMap<String, ImageBitmap>()
+    private var appIcon: ImageBitmap? = null
 
     private class Dialog(val message: String, val confirm: String? = null, val onConfirm: () -> Unit = {})
 
     companion object : XposedServiceHelper.OnServiceListener {
-        // 헬퍼에 unregister가 없어 프로세스당 한 번만 등록하고, 보이는 액티비티로 전달.
         @Volatile private var service: XposedService? = null
         @Volatile private var current = WeakReference<SettingsActivity>(null)
         private const val STATE_QUERY = "query"
@@ -101,13 +96,11 @@ class SettingsActivity : ComponentActivity() {
         }
 
         override fun onServiceDied(service: XposedService) {
-            // 프레임워크가 여러 개일 수 있어, 다른 프레임워크의 죽음이 바인드된 서비스를 던져버리면 안 됨.
             if (this.service != service) return
             this.service = null
             onVisible { it.refresh() }
         }
 
-        /** 보이는 액티비티가 있으면 UI 스레드에서 [f] 실행: 콜백이 요청한 액티비티보다 오래 살 수 있음. */
         private fun onVisible(f: (SettingsActivity) -> Unit) {
             val a = current.get() ?: return
             a.runOnUiThread { if (!a.isDestroyed) f(a) }
@@ -121,7 +114,9 @@ class SettingsActivity : ComponentActivity() {
             s.getStringArrayList(STATE_EXPANDED)?.let(expanded::addAll)
         }
         enableEdgeToEdge()
-        setContent { AppTheme { Screen() } }
+        setContent {
+            MiuixTheme(controller = remember { ThemeController(ColorSchemeMode.System) }) { Screen() }
+        }
         current = WeakReference(this)
         refresh()
     }
@@ -145,19 +140,18 @@ class SettingsActivity : ComponentActivity() {
 
     private fun refresh() {
         flushText()
-        // 바인드 콜백과 이 호출 사이에 서비스가 죽을 수 있음.
         prefs = runCatching { service?.getRemotePreferences(PREFS_KEY) }.getOrNull()
         revision++
     }
 
-    /** 앱 아이콘, 미설치면 null, 실패는 캐시하지 않아 나중에 설치한 앱도 보임. */
     private fun icon(): ImageBitmap? {
-        icons[TARGET_PACKAGE]?.let { return it }
-        return runCatching { packageManager.getApplicationIcon(TARGET_PACKAGE).toBitmap().asImageBitmap() }
-            .getOrNull()?.also { icons[TARGET_PACKAGE] = it }
+        appIcon?.let { return it }
+        return runCatching {
+            val d = packageManager.getApplicationIcon(TARGET_PACKAGE)
+            d.toBitmap(d.intrinsicWidth.takeIf { it > 0 } ?: 96, d.intrinsicHeight.takeIf { it > 0 } ?: 96).asImageBitmap()
+        }.getOrNull()?.also { appIcon = it }
     }
 
-    // region 화면
     @Composable
     private fun Screen() {
         val rev = revision
@@ -178,7 +172,6 @@ class SettingsActivity : ComponentActivity() {
                 if (p == null) {
                     item { Note(getString(R.string.settings_no_service)) }
                 } else {
-                    // 필드는 입력값(공백 포함)을 유지, 필터는 양 끝을 무시.
                     val q = query.trim()
                     val groups = patchGroups.mapNotNull { g ->
                         val patches = g.patches.filter { q.isEmpty() || it.title.contains(q, true) || it.summary.contains(q, true) }
@@ -208,7 +201,6 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
-    /** 서비스 뒤의 프레임워크: 이름, 버전, API 레벨. */
     @Composable
     private fun Status(rev: Int) {
         val info = remember(rev) {
@@ -223,13 +215,13 @@ class SettingsActivity : ComponentActivity() {
         }
     }
 
-    /** 선택된 앱: 아이콘, 버전, 스코프(요청 버튼 포함), 실행 여부. */
     @Composable
     private fun AppCard(rev: Int) {
         val s = service ?: return
         val pkg = remember(rev) { runCatching { packageManager.getPackageInfo(TARGET_PACKAGE, 0) }.getOrNull() }
         val inScope = remember(rev) { runCatching { TARGET_PACKAGE in s.scope }.getOrDefault(false) }
         val running = remember(rev) { runCatching { s.runningTargets.any { it.processName == TARGET_PACKAGE } }.getOrDefault(false) }
+        val bitmap = remember(rev) { icon() }
         Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             BasicComponent(
                 title = TARGET_NAME,
@@ -239,13 +231,12 @@ class SettingsActivity : ComponentActivity() {
                     getString(R.string.settings_running).takeIf { running },
                 ).joinToString(", ") + "\n" + getString(R.string.settings_restart_note),
                 startAction = {
-                    icon()?.let { Image(it, null, Modifier.padding(end = 14.dp).size(44.dp)) }
+                    bitmap?.let { Image(it, null, Modifier.padding(end = 14.dp).size(44.dp)) }
                 },
                 endActions = { Dot(if (inScope) OK_COLOR else ERROR_COLOR) },
             )
             if (!inScope && pkg != null) Button(
                 onClick = {
-                    // 사용자가 결정해야 응답이 오고, 그때 액티비티는 재생성되었거나 닫혀 있을 수 있음.
                     s.requestScope(listOf(TARGET_PACKAGE), object : XposedService.OnScopeEventListener {
                         override fun onScopeRequestApproved(approved: List<String>) = onVisible { it.refresh() }
                         override fun onScopeRequestFailed(message: String) = onVisible { it.dialog = Dialog(it.getString(R.string.settings_scope_failed, message)) }
@@ -272,13 +263,12 @@ class SettingsActivity : ComponentActivity() {
         )
     }
 
-    /** 그룹당 카드 하나: 헤더(켠 개수, 펼침 화살표) 뒤, 열렸거나 검색 중이면 그 패치들. */
     @Composable
     private fun GroupCard(p: SharedPreferences, group: PatchGroup, patches: List<Patch>, rev: Int) {
         val id = group.title
         val open = query.isNotBlank() || id in expanded
         val on = run {
-            edits // 토글마다 재계산
+            edits
             group.patches.count { p.getBoolean(it.key, it.default) }
         }
         val arrow by animateFloatAsState(if (open) 90f else 0f, label = "arrow")
@@ -311,7 +301,6 @@ class SettingsActivity : ComponentActivity() {
             summary = patch.summary.ifEmpty { null },
         )
         AnimatedVisibility(on && patch.options.isNotEmpty()) {
-            // 더 어두운 밴드에 들여쓰기해 패치의 설정으로 읽히게 함.
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp)
                     .clip(RoundedCornerShape(16.dp)).background(MiuixTheme.colorScheme.surfaceContainerHigh)
@@ -366,8 +355,7 @@ class SettingsActivity : ComponentActivity() {
                     val p = prefs ?: return@TextButton
                     dialog = Dialog(getString(R.string.settings_reset_confirm, TARGET_NAME), getString(R.string.settings_reset_action)) {
                         pendingText.clear()
-                        // clear()가 아니라 키마다 remove: 리스너는 제거된 키를 전달받지만, clear()는 프레임워크에 따라
-                        // null 키로 오거나 아예 안 옴.
+                        // clear() 대신 키별 remove: 원격 리스너 알림 보장.
                         p.edit { p.all.keys.forEach { remove(it) } }
                         revision++
                     }
@@ -391,6 +379,4 @@ class SettingsActivity : ComponentActivity() {
     private fun Dot(color: Color) {
         Box(Modifier.padding(end = 14.dp).size(10.dp).clip(CircleShape).background(color))
     }
-
-    // endregion
 }

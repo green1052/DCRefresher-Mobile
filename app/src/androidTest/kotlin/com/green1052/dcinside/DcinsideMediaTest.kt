@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.os.Build
+import android.text.style.ForegroundColorSpan
 import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,7 +24,6 @@ import java.util.zip.CRC32
 class DcinsideMediaTest {
     private val dir = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
     private val out = File(dir, "upload_test_out")
-    // 사진 같은 노이즈 패턴: 빈 비트맵은 PNG가 WebP보다 이미 작음.
     private fun bitmap() = createBitmap(64, 32).apply {
         val r = java.util.Random(1)
         for (x in 0 until width) for (y in 0 until height) setPixel(x, y, 0xFF000000.toInt() or r.nextInt(0xFFFFFF))
@@ -51,7 +51,6 @@ class DcinsideMediaTest {
     @Test
     fun jpegDropsMpfAndTrailingData() {
         val jpeg = encode(Bitmap.CompressFormat.JPEG)
-        // SOI 뒤에 APP2 "MPF"와 APP11(JUMBF / C2PA, 유지 목록에 없음), EOI 뒤에 두 번째 이미지 / Motion Photo 영상.
         fun segment(marker: Int, tag: String) =
             byteArrayOf(0xFF.toByte(), marker.toByte(), 0, 10) + tag.toByteArray(Charsets.ISO_8859_1) + byteArrayOf(0, 0, 0, 0)
         val tagged = jpeg.copyOfRange(0, 2) + segment(0xE2, "MPF\u0000") + segment(0xEB, "C2PA") + jpeg.copyOfRange(2, jpeg.size) +
@@ -74,19 +73,16 @@ class DcinsideMediaTest {
         assertEquals("webp", webp.extension)
         assertTrue(webp.length() < jpeg.length())
         assertFalse(webp.readBytes().has("TestCam"))
-        // 바로 세워 그림: 64x32 사진을 90도 회전.
         BitmapFactory.decodeFile(webp.path).run { assertEquals(32, width); assertEquals(64, height) }
 
         val png = File(dir, "webp_test.png").apply { writeBytes(encode(Bitmap.CompressFormat.PNG)) }
         assertEquals("webp", cleanUpload(png, out, 80)!!.extension)
-        // 끄면: strip된 JPEG는 JPEG로 남음.
         assertEquals("jpg", cleanUpload(jpeg, out)!!.extension)
     }
 
     @Test
     fun pngDropsTextChunks() {
         val png = encode(Bitmap.CompressFormat.PNG)
-        // IHDR 뒤에 tEXt 청크(8바이트 시그니처 + 25바이트 IHDR 청크).
         val data = "Location\u0000Seoul".toByteArray(Charsets.ISO_8859_1)
         val chunk = ByteArrayOutputStream().apply {
             write(byteArrayOf(0, 0, 0, data.size.toByte()))
@@ -105,7 +101,7 @@ class DcinsideMediaTest {
 
     @Test
     fun webpDropsExif() {
-        assumeTrue(Build.VERSION.SDK_INT >= 30) // WEBP_LOSSLESS(ExifInterface의 WebP 쓰기 포함)은 API 30+
+        assumeTrue(Build.VERSION.SDK_INT >= 30)
         val src = File(dir, "exif_test.webp").apply { writeBytes(encode(Bitmap.CompressFormat.WEBP_LOSSLESS)) }
         ExifInterface(src.path).run {
             setAttribute(ExifInterface.TAG_MAKE, "TestCam")
@@ -119,7 +115,6 @@ class DcinsideMediaTest {
 
     @Test
     fun gifDropsComments() {
-        // 1x1 GIF: 헤더, 2색 테이블 달린 화면 디스크립터, 코멘트, NETSCAPE 루프, 이미지, 트레일러.
         val gif = "GIF89a".toByteArray() + byteArrayOf(1, 0, 1, 0, 0x80.toByte(), 0, 0, 0, 0, 0, -1, -1, -1) +
             byteArrayOf(0x21, 0xFE.toByte(), 6) + "secret".toByteArray() + byteArrayOf(0) +
             byteArrayOf(0x21, 0xFF.toByte(), 11) + "NETSCAPE2.0".toByteArray() + byteArrayOf(3, 1, 0, 0, 0) +
@@ -137,7 +132,6 @@ class DcinsideMediaTest {
             val size = 8 + content.size
             return byteArrayOf((size ushr 24).toByte(), (size ushr 16).toByte(), (size ushr 8).toByte(), size.toByte()) + type.toByteArray() + content
         }
-        // 생성·수정 시각: version 0엔 "TIME" 2개(각 32비트), version 1엔 4개(각 64비트).
         val time = "TIME".toByteArray()
         val v0 = byteArrayOf(0, 0, 0, 0) + time + time + ByteArray(4)
         val v1 = byteArrayOf(1, 0, 0, 0) + time + time + time + time + ByteArray(4)
@@ -150,7 +144,6 @@ class DcinsideMediaTest {
         assertEquals(mp4.size, clean.size)
         assertFalse(clean.has("udta") || clean.has("meta") || clean.has("TIME"))
         assertTrue(clean.has("moov") && clean.has("trak") && clean.has("mvhd") && clean.has("mdhd") && clean.has("mdat"))
-        // HEIF는 meta 박스 유지: 이미지를 설명하는 박스라.
         val heic = box("ftyp", "heic".toByteArray(), ByteArray(4)) + box("meta", ByteArray(8))
         assertNull(cleanUpload(File(dir, "meta_test.heic").apply { writeBytes(heic) }, out))
     }
@@ -167,5 +160,31 @@ class DcinsideMediaTest {
             postMediaHtml(html, gif = true, download = true),
         )
         assertEquals(html, postMediaHtml(html, gif = false, download = false))
+    }
+
+    @Test
+    fun badgeSpansPreserveColorsWithoutState() {
+        val text = "ㅇㅇ\u2068x\u2069" + badge(" (id)", BadgeColor.ID) + badge(" KT", BadgeColor.IP_KR) + badge(" VPN", BadgeColor.IP_VPN)
+        assertNull(applyBadgeSpans("plain text"))
+        assertNull(applyBadgeSpans("ㅇㅇ\u2068x\u2069"))
+        val styled = applyBadgeSpans(text)!!
+        val spans = styled.getSpans(0, styled.length, ForegroundColorSpan::class.java)
+        assertEquals(listOf(BadgeColor.ID.color, BadgeColor.IP_KR.color, BadgeColor.IP_VPN.color), spans.map { it.foregroundColor })
+        assertEquals(" (id)", styled.subSequence(styled.getSpanStart(spans[0]), styled.getSpanEnd(spans[0])).toString())
+        assertEquals(" KT", styled.subSequence(styled.getSpanStart(spans[1]), styled.getSpanEnd(spans[1])).toString())
+        assertEquals(" VPN", styled.subSequence(styled.getSpanStart(spans[2]), styled.getSpanEnd(spans[2])).toString())
+    }
+
+    @Test
+    fun parseIpPrefixValidatesAndExtracts() {
+        assertEquals((185 shl 8) or 104, parseIpPrefix("185.104"))
+        assertEquals((1 shl 8) or 2, parseIpPrefix("1.2.3.4"))
+        assertEquals((255 shl 8) or 0, parseIpPrefix("255.0.1"))
+        assertEquals(-1, parseIpPrefix(""))
+        assertEquals(-1, parseIpPrefix("123"))
+        assertEquals(-1, parseIpPrefix("256.1"))
+        assertEquals(-1, parseIpPrefix("1.2.3.4.5"))
+        assertEquals(-1, parseIpPrefix("1..2"))
+        assertEquals(-1, parseIpPrefix("1.2.a"))
     }
 }

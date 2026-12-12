@@ -15,13 +15,7 @@ import java.lang.reflect.Executable
 import java.lang.reflect.Modifier
 import java.lang.reflect.Proxy
 
-/**
- * Xposed 없이 실제 base APK 대상으로 모든 패치(전부 켬) 설치: DexKit 조회와 리플렉션은 진짜, 훅은
- * 기록만. 각각 두 번 실행, 두 번째는 이후 실행처럼 DexKit 캐시만으로. cache/dcinside.apk에 APK를 넣어야
- * 함, 예:
- *   adb push base.apk /data/local/tmp/dcinside.apk
- *   adb shell run-as com.green1052.dcinside cp /data/local/tmp/dcinside.apk cache/dcinside.apk
- */
+/** cache/dcinside.apk 대상으로 모든 패치의 콜드/웜 해석을 검증. */
 @RunWith(AndroidJUnit4::class)
 class VerifyPatches {
     @Test
@@ -33,7 +27,7 @@ class VerifyPatches {
 
         val failures = ArrayList<String>()
         val apk = File(ctx.cacheDir, "$PREFS_KEY.apk").apply { setReadOnly() }
-        assertTrue("cache/dcinside.apk not found (see class docs)", apk.exists())
+        assertTrue("cache/dcinside.apk not found", apk.exists())
         classLoader = DexClassLoader(apk.path, ctx.codeCacheDir.path, null, ClassLoader.getSystemClassLoader().parent)
         prefs = ctx.getSharedPreferences("verify_$PREFS_KEY", 0).apply {
             edit(commit = true) { clear(); allPatches.forEach { putBoolean(it.key, true) } }
@@ -41,7 +35,6 @@ class VerifyPatches {
         hostApk = apk.path
         val cache = dexCacheFile(ctx.cacheDir).apply { delete() }
 
-        // 콜드(DexKit 조회) 후 웜(캐시만).
         for (run in listOf("cold", "warm")) {
             var failed = 0
             Dex.use(apk.path, cache) {
@@ -57,14 +50,12 @@ class VerifyPatches {
                     }
                 }
             }
-            // 웜 실행은 캐시만으로 처리되어야 함.
             if (run == "warm" && Dex.opened) failures += "$PREFS_KEY (warm): DexKit opened, cache incomplete"
             Log.i(TAG, "$PREFS_KEY ($run): ${allPatches.size - failed}/${allPatches.size} patches resolved")
         }
         assertTrue(failures.joinToString("\n"), failures.isEmpty())
     }
 
-    /** 훅을 기록, 진짜 프레임워크가 거부하는 것(추상 메서드)은 거부. 핸들은 [Patch.install]이 요구하는 대로 답변. */
     private fun fakeXposed(module: ApplicationInfo, hooks: MutableList<Executable>): XposedInterface {
         fun <T> proxy(type: Class<T>, handler: (String, Array<Any?>) -> Any?): T =
             type.cast(Proxy.newProxyInstance(type.classLoader, arrayOf(type)) { _, m, a -> handler(m.name, a ?: emptyArray()) })!!

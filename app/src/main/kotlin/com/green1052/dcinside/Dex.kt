@@ -2,17 +2,14 @@ package com.green1052.dcinside
 
 import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.query.FindMethod
-import org.luckypray.dexkit.query.enums.StringMatchType
 import org.luckypray.dexkit.result.MethodData
 import org.luckypray.dexkit.wrap.DexMethod
 import java.io.File
 import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
-import java.lang.reflect.Modifier
 import java.util.Properties
 
-// region APK별 캐시를 가진 DexKit
 object Dex {
     private var bridge: DexKitBridge? = null
     private lateinit var apkPath: String
@@ -20,11 +17,9 @@ object Dex {
     private val cache = Properties()
     private var dirty = false
 
-    /** 현재 [use] 중 DexKit을 열었는지, 캐시가 있으면 false로 남음. */
     var opened = false
         private set
 
-    /** 지연 오픈: 캐시가 있으면 DexKit을 아예 로드하지 않음. */
     private val kit: DexKitBridge
         get() = bridge ?: run {
             System.loadLibrary("dexkit")
@@ -38,10 +33,9 @@ object Dex {
         cache.clear()
         dirty = false
         opened = false
-        // 호스트나 모듈 업데이트 시 무효화. 경로와 크기도 포함: OTA 업데이트된 시스템 앱은 이미지 타임스탬프를 유지.
         val id = File(apk).let { "${it.path}-${it.length()}-${it.lastModified()}" } +
             "-${File(xposed.moduleApplicationInfo.sourceDir).lastModified()}"
-        runCatching { cacheFile.inputStream().use(cache::load) }
+        try { cacheFile.inputStream().use(cache::load) } catch (_: Exception) {}
         if (cache.getProperty("#id") != id) {
             cache.clear()
             cache.setProperty("#id", id)
@@ -52,7 +46,6 @@ object Dex {
         } finally {
             bridge?.close()
             bridge = null
-            // 여러 호스트 프로세스가 동시에 쓸 수 있음: 옆에 쓰고 원자적으로 rename.
             if (dirty) {
                 val tmp = File(cacheFile.path + ".${android.os.Process.myPid()}")
                 runCatching {
@@ -64,14 +57,11 @@ object Dex {
         }
     }
 
-    /**
-     * DexKit으로 얻은 문자열(보통 descriptor)을 [key] 아래 캐시. 실패한 조회는 호스트나 모듈이 바뀌기 전까지
-     * 계속 실패하므로 실패도 캐시("!key"): 망가진 패치가 매 실행마다 DexKit을 로드하지 않게 함.
-     */
+    /** 조회 결과를 [key]로 캐시; 실패도 "!key"로 캐시해 재스캔을 막음. */
     fun cached(key: String, compute: DexKitBridge.() -> String): String {
         cache.getProperty(key)?.let { return it }
         cache.getProperty("!$key")?.let { error("$key: $it (cached)") }
-        val k = kit // DexKit 오픈은 일시적으로 실패할 수 있음, 조회 자체의 실패만 캐시.
+        val k = kit
         val value = try {
             k.compute()
         } catch (e: Exception) {
@@ -91,40 +81,14 @@ fun <T> List<T>.one(key: String): T =
     singleOrNull() ?: error("$key: expected 1 match, found $size ${take(4)}")
 
 fun String.toMethod(): Method = DexMethod(this).getMethodInstance(classLoader).apply { isAccessible = true }
-fun String.toConstructor(): Constructor<*> = DexMethod(this).getConstructorInstance(classLoader).apply { isAccessible = true }
+private fun String.toConstructor(): Constructor<*> = DexMethod(this).getConstructorInstance(classLoader).apply { isAccessible = true }
 fun String.toExecutable(): Executable = if (DexMethod(this).isConstructor) toConstructor() else toMethod()
 
 fun findMethod(key: String, query: FindMethod.() -> Unit): Method =
     Dex.cached(key) { findMethod(query).one(key).descriptor }.toMethod()
 
-fun findConstructor(key: String, query: FindMethod.() -> Unit): Constructor<*> =
-    Dex.cached(key) { findMethod(query).one(key).descriptor }.toConstructor()
-
-/** 문자열 목록(보통 descriptor들)을 [key] 아래 캐시. */
 fun cachedLines(key: String, compute: DexKitBridge.() -> List<String>): List<String> =
     Dex.cached(key) { compute().joinToString("\n") }.lines().filter(String::isNotEmpty)
 
 fun findMethods(key: String, query: FindMethod.() -> Unit): List<Method> =
     cachedLines(key) { findMethod(query).map { it.descriptor } }.map { it.toMethod() }
-
-/** Firebase measurement의 수집 상태 메서드(0 = 활성)가 3을 반환하게 함, setAnalyticsCollectionEnabled(false) 이후처럼. */
-fun disableAnalyticsCollection(key: String) = findMethod(key) {
-    matcher {
-        returnType("int")
-        paramCount(0)
-        usingStrings(listOf("firebase_analytics_collection_enabled"), StringMatchType.Equals)
-    }
-}.replace(3)
-
-/** FirebaseAnalytics의 남은 인스턴스 void (String, String) API(유저 프로퍼티 등)를 무력화.
- *  5.3.25: R8이 logEvent(String, Bundle)를 제거함 — 이벤트 수집 자체는 disableAnalyticsCollection과
- *  추적 호스트 차단으로 끊기므로 매치가 없으면 조용히 넘어간다. */
-fun disableFirebaseLogEvent() {
-    val analytics = "com.google.firebase.analytics.FirebaseAnalytics".toClass()
-    analytics.declaredMethods.filter {
-        !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE &&
-            it.parameterTypes.contentEquals(arrayOf(String::class.java, String::class.java))
-    }.forEach { it.replace(null) }
-}
-
-// endregion

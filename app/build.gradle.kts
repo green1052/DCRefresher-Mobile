@@ -5,7 +5,6 @@ plugins {
 
 android {
     namespace = "com.green1052.dcinside"
-    // Compose 1.13(AAR 메타데이터)이 37.1+를 요구; 9.5 DSL은 부 버전 compileSdk가 없어 이름으로 지정.
     compileSdkVersion("android-37.1")
 
     defaultConfig {
@@ -22,9 +21,8 @@ android {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // ponytail: debug key for release, add a signingConfig before publishing
+            // shortcut: debug key for release, add a release signingConfig before publishing
             signingConfig = signingConfigs.getByName("debug")
-            // The hooked app is an ARM app; x86 builds of DexKit only serve the emulator (debug builds, VerifyPatches).
             ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         }
     }
@@ -37,7 +35,6 @@ android {
     buildFeatures.compose = true
 
     packaging.resources.merges += "META-INF/xposed/*"
-    // Licence texts, library version stamps and Kotlin reflection metadata: nothing here reads them at run time.
     packaging.resources.excludes += listOf("META-INF/**/LICENSE*", "META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
 }
 
@@ -47,7 +44,6 @@ dependencies {
     implementation(libs.libxposed.service)
     implementation(libs.dexkit)
 
-    // The settings screen: Compose with Miuix (HyperOS-style components).
     implementation(platform(libs.compose.bom))
     implementation(libs.miuix.ui)
     implementation(libs.miuix.preference)
@@ -55,8 +51,6 @@ dependencies {
     implementation(libs.activity.compose)
     implementation(libs.androidx.core.ktx)
 
-    // Offline check of every patch against the real target APK, see VerifyPatches.
-    // compileOnly isn't on the test classpath; the fake XposedInterface needs the API at run time.
     androidTestImplementation(libs.libxposed.api)
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)

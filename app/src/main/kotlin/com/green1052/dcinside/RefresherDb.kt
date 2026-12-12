@@ -12,25 +12,16 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.concurrent.thread
 
-// region DCRefresher-Reborn DB (data 브랜치, 자체 CDN 제공, docs/release.md 참고)
 private const val DB_URL = "https://dcrefresher.green1052.com"
 
-// 캐시 복사본을 읽기 전까지 비어 있음; 새 버전을 내려받으면 교체.
-/** user_id -> "gallery1, gallery2": 밴 목록(ban.json: gallery -> user_ids)에 그 id가 있는 갤러리들. */
 @Volatile internal var bannedIn = emptyMap<String, String>()
-/** IP 접두사("185.104") -> 배지(" KT, 부산은행" / " SoftBank Corp. (일본)" / " Tencent (VPN)"). */
 @Volatile internal var ipLabel: (String) -> String? = { null }
 
-/** 처음 필요로 하는 패치가 시작함: 캐시된 DB를 읽고, 서버 버전이 바뀌었으면 내려받음. */
 internal val dbLoader by lazy {
     thread {
-        // 패치는 모든 프로세스에 적용됨; 작성자 행을 그리는 건 UI 프로세스(데이터 디렉터리와 같은 이름)뿐.
-        if (Application.getProcessName() != dataDir.name) return@thread
-        // 패치 설치 중, 호스트 Application이 생기기 전에 시작; 배지 라벨은 그 str()이 필요함.
-        while (appOrNull == null) Thread.sleep(50)
+        if (Application.getProcessName() != TARGET_PACKAGE) return@thread
         val dir = File(dataDir, "dcrefresher").apply { mkdirs() }
         fun cached(name: String) = File(dir, name).takeIf { it.exists() }?.readText()
-        // 복사본이 없거나 깨졌으면 서버 버전이 캐시와 같아도 다시 내려받음.
         val loaded = runCatching { cached("ip.json")?.let { ip -> cached("ban.json")?.let { ban -> loadDb(ip, ban); true } } == true }
             .onFailure { log("dcinside: cached DB is broken", it) }.getOrDefault(false)
         runCatching {
@@ -38,18 +29,23 @@ internal val dbLoader by lazy {
                 connectTimeout = 10_000
                 readTimeout = 30_000
                 useCaches = false
-                try { inputStream.bufferedReader().readText() } finally { disconnect() }
+                try { inputStream.bufferedReader().use { it.readText() } } finally { disconnect() }
             }
             val version = get("version").trim()
             if (version.isEmpty() || loaded && version == cached("version")?.trim()) return@runCatching
             val ip = get("ip.json")
             val ban = get("ban.json")
-            loadDb(ip, ban) // 깨진 파일이면 예외를 던져 기존 것 유지
-            // version과 ip.json은 CDN이 따로 캐시함: DCRefresher처럼 ip.json 자체의 버전을 저장.
+            loadDb(ip, ban)
             val stored = JSONObject(ip).optString("version").ifEmpty { version }
-            // 순서대로 진행, rename 실패에서 멈춤: 버전은 두 파일이 모두 저장된 뒤에야 저장.
+            // 버전은 데이터 파일 저장 후 마지막에 기록.
             mapOf("ip.json" to ip, "ban.json" to ban, "version" to stored).forEach { (name, text) ->
-                check(File(dir, "$name.tmp").apply { writeText(text) }.renameTo(File(dir, name))) { "$name not saved" }
+                val tmp = File(dir, "$name.tmp")
+                try {
+                    tmp.writeText(text)
+                    check(tmp.renameTo(File(dir, name))) { "$name not saved" }
+                } finally {
+                    tmp.delete()
+                }
             }
         }.onFailure { log("dcinside: DB update failed", it) }
     }
@@ -67,11 +63,29 @@ private fun loadDb(ip: String, ban: String) {
     ipLabel = lookup
 }
 
-/**
- * DCRefresher-Reborn의 ip.json(core/ipdb.ts CompactIpData, IP_FORMAT 2) -> lookup, 그 ipInfoOf처럼 라벨링.
- * runs: 65536개 a.b 접두사에 대한 little-endian uint16 [run 시작들..., run 값들...]의 base64. 값 0은 데이터 없음,
- * 아니면 값-1은 meta 인덱스(meta: [org, country, vpn] 트리플) 또는 meta 개수를 넘으면 lists 인덱스.
- */
+/** 2~4개 옥텟 IP 문자열에서 상위 16비트(a.b)를 추출; 형식이 아니면 -1. */
+internal fun parseIpPrefix(s: String): Int {
+    var octets = 0
+    var cur = 0
+    var digits = 0
+    var a = 0
+    var b = 0
+    for (i in 0..s.length) {
+        val c = if (i < s.length) s[i] else '.'
+        if (c == '.') {
+            if (digits == 0 || cur > 255) return -1
+            if (octets == 0) a = cur else if (octets == 1) b = cur
+            if (++octets > 4) return -1
+            cur = 0
+            digits = 0
+        } else if (c in '0'..'9') {
+            if (++digits > 3) return -1
+            cur = cur * 10 + (c - '0')
+        } else return -1
+    }
+    return if (octets in 2..4) (a shl 8) or b else -1
+}
+
 private fun ipLookup(text: String): (String) -> String? {
     val json = JSONObject(text)
     fun ints(a: JSONArray) = IntArray(a.length()) { a.getInt(it) }
@@ -82,28 +96,25 @@ private fun ipLookup(text: String): (String) -> String? {
     val lists = json.getJSONArray("lists").let { a -> List(a.length()) { ints(a.getJSONArray(it)) } }
     val metaCount = meta.size / 3
 
-    val vpnTag = "VPN"
-    // 테이블 값마다 배지 하나를 한 번만 구성: "org1, org2, org3 외 N (tag)", tag = VPN 또는 첫 후보의 국가
-    // (한국은 없음), 그 tag에 따라 색칠.
-    fun badge(candidates: IntArray): String {
+    fun formatBadge(candidates: IntArray): String {
         val names = candidates.map { orgs[meta[it * 3]] }.filter { it.isNotEmpty() }.distinct()
         val top = names.take(3).joinToString(", ")
         val shown = if (names.size > 3) "$top 외 ${names.size - 3}" else top
         val first = candidates.first()
         val vpn = meta[first * 3 + 2] == 1
         val country = countries[meta[first * 3 + 1]]
-        val tag = if (vpn) vpnTag else country
+        val tag = if (vpn) "VPN" else country
         val label = if (shown.isNotEmpty() && tag.isNotEmpty()) "$shown ($tag)" else shown.ifEmpty { tag }
-        val color = when {
-            vpn -> 0xFF8E4EC6
-            country.isEmpty() -> 0xFF6495ED
-            country == "일본" -> 0xFFE5484D
-            country == "중국" -> 0xFFF76B15
-            else -> 0xFF12A594
-        }.toInt()
-        return if (label.isEmpty()) "" else badge(" $label", color)
+        val style = when {
+            vpn -> BadgeColor.IP_VPN
+            country.isEmpty() -> BadgeColor.IP_KR
+            country == "일본" -> BadgeColor.IP_JP
+            country == "중국" -> BadgeColor.IP_CN
+            else -> BadgeColor.IP_OTHER
+        }
+        return if (label.isEmpty()) "" else badge(" $label", style)
     }
-    val labels = Array(metaCount + lists.size) { badge(if (it < metaCount) intArrayOf(it) else lists[it - metaCount]) }
+    val labels = Array(metaCount + lists.size) { formatBadge(if (it < metaCount) intArrayOf(it) else lists[it - metaCount]) }
 
     val runs = ByteBuffer.wrap(Base64.decode(json.getString("runs"), Base64.DEFAULT)).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
     require(runs.remaining() % 2 == 0) { "ip.json: odd runs" }
@@ -117,28 +128,19 @@ private fun ipLookup(text: String): (String) -> String? {
     }
 
     return { ip ->
-        val parts = ip.split('.')
-        val a = parts.getOrNull(0)?.toIntOrNull() ?: -1
-        val b = parts.getOrNull(1)?.toIntOrNull() ?: -1
-        val value = if (a in 0..255 && b in 0..255) table[a * 256 + b].toInt() and 0xffff else 0
+        val prefix = parseIpPrefix(ip)
+        val value = if (prefix >= 0) table[prefix].toInt() and 0xffff else 0
         if (value == 0) null else labels[value - 1].ifEmpty { null }
     }
 }
 
-// endregion
-
-// region IP 정보
 internal val showIpInfo = Patch(
     key = "show_ip_info",
     title = "유동 IP 정보 표시",
-    summary = "유동(비로그인) 작성자의 IP 옆에 VPN, 통신사 등 대역 정보를 표시합니다.",
+    summary = "IP 옆에 통신사·VPN 정보를 표시합니다.",
 ) {
-    // 모델의 IP getter가 아님: 5.3.6에선 이들이 사용자 메모 조회와 차단 목록에도 쓰임. 앱이 그리는 모든 "(ip)"
-    // (게시글 목록, 검색, 게시글 헤더, 댓글, 더보기, 캡처)는 이름 줄 빌더(context, name, 고정닉, ip, ..., flag)가
-    // 부르는 한 줄짜리 trim(ip)(끝의 '.'와 '*' 제거)을 거침.
     dbLoader
     styleBadges()
-    // 5.3.25: 빌더가 y3b.i(Context, String, boolean, ip, user_id?, Boolean, int)로 바뀜.
     val nameLine = findMethod("ip.name_line") {
         matcher {
             modifiers(Modifier.STATIC)
@@ -154,16 +156,10 @@ internal val showIpInfo = Patch(
             it.paramTypeNames == listOf("java.lang.String") && it.returnTypeName == "java.lang.String"
         }.map { it.descriptor }.distinct().one("ip.trim")
     }
-    // 컴파일된 호출부가 훅을 넘어 인라인할 수 있는 작은 static 헬퍼. 호출부는 전부 작성자/IP 줄 빌더.
     cachedLines("ip.trim_callers") {
         findMethod { matcher { addInvoke(trim) } }.map { it.descriptor }
     }.forEach { deoptimize(it.toExecutable()) }
-    trim.toMethod().after { chain, ip ->
-        if (ip !is String || !IP_SHAPE.matches(ip)) ip else ipLabel(ip)?.let { ip + it } ?: ip
+    trim.toMethod().after { _, ip ->
+        if (ip !is String) ip else ipLabel(ip)?.let { ip + it } ?: ip
     }
 }
-
-/** 마스킹된 ip("1.2.*.*")도 trim 뒤엔 점두어만 남으므로 2~4개 옥텟으로 배지 판별. */
-private val IP_SHAPE = Regex("""\d{1,3}(?:\.\d{1,3}){1,3}""")
-
-// endregion
