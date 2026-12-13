@@ -56,6 +56,6 @@ val patchGroups = listOf(
     PatchGroup(
         "기능",
         listOf(showIdentifier, showIpInfo, filterContent, autoContinueSearch, searchByIdentifier, hideOfficialNotices, hidePageIndicators, hideWarningPopups, disableUpdatePopup) +
-            mediaPatches + readPatches,
+            mediaPatches + readPatches + homePatches,
     ),
 )

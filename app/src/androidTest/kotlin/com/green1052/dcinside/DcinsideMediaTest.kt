@@ -229,4 +229,17 @@ class DcinsideMediaTest {
         assertEquals(FLAG_FOREIGN, flags("200.1.1.1"))
         assertEquals(0, flags("bad"))
     }
+
+    @Test
+    fun hiddenHomeTypesCoverSectionsAndFeedGaps() {
+        assertEquals(emptySet<Int>(), hiddenHomeTypes(best = false, galleries = false, crowd = false, recent = false))
+        assertEquals(setOf(3, 43), hiddenHomeTypes(best = false, galleries = false, crowd = true, recent = false))
+        assertEquals(setOf(2, 46), hiddenHomeTypes(best = false, galleries = false, crowd = false, recent = true))
+        val galleries = hiddenHomeTypes(best = false, galleries = true, crowd = false, recent = false)
+        assertEquals(setOf(45, 41, 4, 9, 6), galleries)
+        val best = hiddenHomeTypes(best = true, galleries = false, crowd = false, recent = false)
+        assertTrue(best.containsAll(galleries))
+        assertTrue(best.containsAll(listOf(50, 35, 36, 38, 37, 39, 7)))
+        assertFalse(2 in best)
+    }
 }
