@@ -35,10 +35,7 @@ internal val showIdentifier = Patch(
     val low = lowActivity.value.trim().toIntOrNull() ?: 0
     if (bans) dbLoader
     styleBadges()
-    if (activity) android.app.Activity::class.java.getDeclaredMethod("onResume").after { chain, r ->
-        resumedActivity = WeakReference(chain.thisObject as android.app.Activity)
-        r
-    }
+    if (activity) watchResumedActivity()
     fun suffix(id: String) = badge(" ($id)", BadgeColor.ID) +
         (if (bans) bannedIn[id]?.let { badge(" [$it]", BadgeColor.BAN) } ?: "" else "") +
         (if (activity) activityBadge(id, low) else "")
@@ -89,7 +86,6 @@ internal val showIdentifier = Patch(
         if (line is SpannableStringBuilder && id != null && " ($id)" !in line) {
             line.insert(if (line.endsWith('\u200A')) line.length - 1 else line.length, suffix(id))
         }
-        line
     }
 }
 
@@ -140,13 +136,15 @@ private var badgesStyled = false
 internal fun styleBadges() {
     if (badgesStyled) return
     badgesStyled = true
-    val ipViews = setOf(res("id", "reply_ip"), res("id", "reply_more_user_ip"))
+    val replyIp = res("id", "reply_ip")
+    val replyMoreIp = res("id", "reply_more_user_ip")
     TextView::class.java.getMethod("setText", CharSequence::class.java, TextView.BufferType::class.java).hook { chain ->
         val text = chain.getArg(0) as? CharSequence ?: return@hook chain.proceed()
         val styled = applyBadgeSpans(text) ?: return@hook chain.proceed()
-        (chain.thisObject as TextView).takeIf { it.id in ipViews }?.run {
-            maxWidth = resources.displayMetrics.widthPixels / 2
-            ellipsize = TextUtils.TruncateAt.END
+        val tv = chain.thisObject as TextView
+        if (tv.id == replyIp || tv.id == replyMoreIp) {
+            tv.maxWidth = tv.resources.displayMetrics.widthPixels / 2
+            tv.ellipsize = TextUtils.TruncateAt.END
         }
         chain.proceedWithArg(0, styled)
     }
@@ -154,32 +152,48 @@ internal fun styleBadges() {
 
 private const val GALLOG_API = "https://gall.dcinside.com/api/gallog_user_layer/gallog_content_reple"
 
-private class Activity(val counts: IntArray?, val at: Long)
+internal class Activity(val posts: Int, val comments: Int, val at: Long)
 
 private val activities = ConcurrentHashMap<String, Activity>()
 private val activityFetcher by lazy { Executors.newSingleThreadExecutor() }
 
-private fun activityBadge(id: String, low: Int): String {
+/** 글댓비 캐시를 갱신하고, 이미 알고 있는 값(모르면 null)을 돌려준다. */
+internal fun activityOf(id: String): Activity? {
     val now = System.currentTimeMillis()
     val cached = activities[id]
-    if (cached == null || now - cached.at > if (cached.counts == null) 300_000 else 3_600_000) {
+    if (cached == null || now - cached.at > if (cached.posts < 0) 300_000 else 3_600_000) {
         if (activities.size > 2000) activities.clear()
-        activities[id] = Activity(cached?.counts, now)
+        activities[id] = Activity(cached?.posts ?: -1, cached?.comments ?: 0, now)
         activityFetcher.execute {
-            val counts = fetchActivity(id)
-            activities[id] = Activity(counts, System.currentTimeMillis())
-            if (counts != null && counts[0] + counts[1] > 0) mainHandler.run {
+            val fetched = fetchActivity(id)
+            activities[id] = fetched ?: Activity(-1, 0, System.currentTimeMillis())
+            if (fetched != null && fetched.posts + fetched.comments > 0) mainHandler.run {
                 removeCallbacks(redrawLists)
                 postDelayed(redrawLists, 500)
             }
         }
     }
-    val counts = cached?.counts?.takeIf { it[0] + it[1] > 0 } ?: return ""
-    val style = if (low > 0 && counts[0] + counts[1] <= low) BadgeColor.LOW_ACTIVITY else BadgeColor.ID
-    return badge(" [${counts[0]}/${counts[1]}]", style)
+    return cached?.takeIf { it.posts >= 0 }
+}
+
+private fun activityBadge(id: String, low: Int): String {
+    val cached = activityOf(id) ?: return ""
+    val total = cached.posts + cached.comments
+    if (total <= 0) return ""
+    val style = if (low > 0 && total <= low) BadgeColor.LOW_ACTIVITY else BadgeColor.ID
+    return badge(" [${cached.posts}/${cached.comments}]", style)
 }
 
 @Volatile private var resumedActivity: WeakReference<android.app.Activity>? = null
+private var resumeWatched = false
+
+internal fun watchResumedActivity() {
+    if (resumeWatched) return
+    resumeWatched = true
+    android.app.Activity::class.java.getDeclaredMethod("onResume").after { chain, _ ->
+        resumedActivity = WeakReference(chain.thisObject as android.app.Activity)
+    }
+}
 
 private val recyclerView by lazy { "androidx.recyclerview.widget.RecyclerView".toClass() }
 private val getAdapter by lazy { recyclerView.getMethod("getAdapter") }
@@ -189,23 +203,25 @@ private val notifyItemRangeChanged by lazy {
     adapterType.getMethod("notifyItemRangeChanged", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
 }
 
-private val redrawLists = Runnable {
-    runCatching { resumedActivity?.get()?.window?.decorView?.let(::rebindLists) }.onFailure { log("dcinside: list redraw", it) }
+internal val redrawLists = Runnable {
+    resumedActivity?.get()?.window?.decorView?.let(::rebindLists)
 }
 
 private fun rebindLists(view: View) {
     if (recyclerView.isInstance(view)) {
-        getAdapter.invoke(view)?.takeIf { a ->
-            generateSequence<Class<*>>(a.javaClass) { it.superclass }.none { it.name.startsWith("androidx.viewpager2.") }
-        }?.let { adapter ->
-            val count = getItemCount.invoke(adapter) as Int
-            if (count > 0) notifyItemRangeChanged.invoke(adapter, 0, count)
-        }
+        runCatching {
+            getAdapter.invoke(view)?.takeIf { a ->
+                generateSequence<Class<*>>(a.javaClass) { it.superclass }.none { it.name.startsWith("androidx.viewpager2.") }
+            }?.let { adapter ->
+                val count = getItemCount.invoke(adapter) as Int
+                if (count > 0) notifyItemRangeChanged.invoke(adapter, 0, count)
+            }
+        }.onFailure { log("dcinside: list redraw", it) }
     }
     if (view is ViewGroup) for (i in 0 until view.childCount) rebindLists(view.getChildAt(i))
 }
 
-private fun fetchActivity(id: String): IntArray? = runCatching {
+private fun fetchActivity(id: String): Activity? = runCatching {
     (URL(GALLOG_API).openConnection() as HttpURLConnection).run {
         connectTimeout = 10_000
         readTimeout = 10_000
@@ -214,8 +230,8 @@ private fun fetchActivity(id: String): IntArray? = runCatching {
         setRequestProperty("X-Requested-With", "XMLHttpRequest")
         try {
             outputStream.use { it.write("user_id=${URLEncoder.encode(id, "UTF-8")}".toByteArray()) }
-            val n = inputStream.bufferedReader().use { it.readText() }.split(',').take(2).map { it.trim().toInt() }
-            intArrayOf(n[0], n[1])
+            val parts = inputStream.bufferedReader().use { it.readText() }.split(',')
+            Activity(parts[0].trim().toInt(), parts[1].trim().toInt(), System.currentTimeMillis())
         } finally {
             disconnect()
         }

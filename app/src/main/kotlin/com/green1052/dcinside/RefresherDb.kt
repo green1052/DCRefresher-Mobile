@@ -14,8 +14,12 @@ import kotlin.concurrent.thread
 
 private const val DB_URL = "https://dcrefresher.green1052.com"
 
+internal const val FLAG_VPN = 1
+internal const val FLAG_FOREIGN = 2
+
 @Volatile internal var bannedIn = emptyMap<String, String>()
 @Volatile internal var ipLabel: (String) -> String? = { null }
+@Volatile internal var ipFlags: (String) -> Int = { 0 }
 
 internal val dbLoader by lazy {
     thread {
@@ -35,8 +39,7 @@ internal val dbLoader by lazy {
             if (version.isEmpty() || loaded && version == cached("version")?.trim()) return@runCatching
             val ip = get("ip.json")
             val ban = get("ban.json")
-            loadDb(ip, ban)
-            val stored = JSONObject(ip).optString("version").ifEmpty { version }
+            val stored = loadDb(ip, ban).ifEmpty { version }
             // 버전은 데이터 파일 저장 후 마지막에 기록.
             mapOf("ip.json" to ip, "ban.json" to ban, "version" to stored).forEach { (name, text) ->
                 val tmp = File(dir, "$name.tmp")
@@ -51,16 +54,19 @@ internal val dbLoader by lazy {
     }
 }
 
-private fun loadDb(ip: String, ban: String) {
-    val lookup = ipLookup(ip)
+private fun loadDb(ip: String, ban: String): String {
+    val (lookup, flags, version) = ipLookup(ip)
     val json = JSONObject(ban)
-    val index = HashMap<String, MutableList<String>>()
+    val index = HashMap<String, String>()
     json.keys().forEach { gallery ->
         val ids = json.optJSONArray(gallery) ?: return@forEach
-        for (i in 0 until ids.length()) index.getOrPut(ids.getString(i)) { ArrayList() } += gallery
+        for (i in 0 until ids.length()) index.merge(ids.getString(i), gallery) { a, b -> "$a, $b" }
     }
-    bannedIn = index.mapValues { it.value.joinToString(", ") }
+    bannedIn = index
     ipLabel = lookup
+    ipFlags = flags
+    mainHandler.post(redrawLists)
+    return version
 }
 
 /** 2~4개 옥텟 IP 문자열에서 상위 16비트(a.b)를 추출; 형식이 아니면 -1. */
@@ -86,7 +92,7 @@ internal fun parseIpPrefix(s: String): Int {
     return if (octets in 2..4) (a shl 8) or b else -1
 }
 
-private fun ipLookup(text: String): (String) -> String? {
+internal fun ipLookup(text: String): Triple<(String) -> String?, (String) -> Int, String> {
     val json = JSONObject(text)
     fun ints(a: JSONArray) = IntArray(a.length()) { a.getInt(it) }
     fun strings(a: JSONArray) = Array(a.length()) { a.getString(it) }
@@ -96,15 +102,15 @@ private fun ipLookup(text: String): (String) -> String? {
     val lists = json.getJSONArray("lists").let { a -> List(a.length()) { ints(a.getJSONArray(it)) } }
     val metaCount = meta.size / 3
 
-    fun formatBadge(candidates: IntArray): String {
-        val names = candidates.map { orgs[meta[it * 3]] }.filter { it.isNotEmpty() }.distinct()
-        val top = names.take(3).joinToString(", ")
-        val shown = if (names.size > 3) "$top 외 ${names.size - 3}" else top
-        val first = candidates.first()
+    fun flags(first: Int) = (if (meta[first * 3 + 2] == 1) FLAG_VPN else 0) or
+        (if (countries[meta[first * 3 + 1]].isNotEmpty()) FLAG_FOREIGN else 0)
+
+    fun format(first: Int, shown: String): String? {
         val vpn = meta[first * 3 + 2] == 1
         val country = countries[meta[first * 3 + 1]]
         val tag = if (vpn) "VPN" else country
         val label = if (shown.isNotEmpty() && tag.isNotEmpty()) "$shown ($tag)" else shown.ifEmpty { tag }
+        if (label.isEmpty()) return null
         val style = when {
             vpn -> BadgeColor.IP_VPN
             country.isEmpty() -> BadgeColor.IP_KR
@@ -112,9 +118,22 @@ private fun ipLookup(text: String): (String) -> String? {
             country == "중국" -> BadgeColor.IP_CN
             else -> BadgeColor.IP_OTHER
         }
-        return if (label.isEmpty()) "" else badge(" $label", style)
+        return badge(" $label", style)
     }
-    val labels = Array(metaCount + lists.size) { formatBadge(if (it < metaCount) intArrayOf(it) else lists[it - metaCount]) }
+    val flagOf = IntArray(metaCount + lists.size)
+    val labels = Array(metaCount + lists.size) { i ->
+        if (i < metaCount) {
+            flagOf[i] = flags(i)
+            format(i, orgs[meta[i * 3]])
+        } else {
+            val c = lists[i - metaCount]
+            flagOf[i] = flags(c[0])
+            val names = LinkedHashSet<String>()
+            for (idx in c) orgs[meta[idx * 3]].takeIf { it.isNotEmpty() }?.let(names::add)
+            val shown = names.take(3).joinToString(", ") + if (names.size > 3) " 외 ${names.size - 3}" else ""
+            format(c[0], shown)
+        }
+    }
 
     val runs = ByteBuffer.wrap(Base64.decode(json.getString("runs"), Base64.DEFAULT)).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
     require(runs.remaining() % 2 == 0) { "ip.json: odd runs" }
@@ -127,17 +146,19 @@ private fun ipLookup(text: String): (String) -> String? {
         table.fill(runs[count + run], start, end)
     }
 
-    return { ip ->
+    fun slot(ip: String): Int {
         val prefix = parseIpPrefix(ip)
-        val value = if (prefix >= 0) table[prefix].toInt() and 0xffff else 0
-        if (value == 0) null else labels[value - 1].ifEmpty { null }
+        return if (prefix >= 0) table[prefix].toInt() and 0xffff else 0
     }
+    val lookup: (String) -> String? = { ip -> slot(ip).takeIf { it != 0 }?.let { labels[it - 1] } }
+    val flag: (String) -> Int = { ip -> slot(ip).takeIf { it != 0 }?.let { flagOf[it - 1] } ?: 0 }
+    return Triple(lookup, flag, json.optString("version"))
 }
 
 internal val showIpInfo = Patch(
     key = "show_ip_info",
     title = "유동 IP 정보 표시",
-    summary = "IP 옆에 통신사·VPN 정보를 표시합니다.",
+    summary = "IP 옆에 통신사, VPN 정보를 표시합니다.",
 ) {
     dbLoader
     styleBadges()
@@ -159,7 +180,8 @@ internal val showIpInfo = Patch(
     cachedLines("ip.trim_callers") {
         findMethod { matcher { addInvoke(trim) } }.map { it.descriptor }
     }.forEach { deoptimize(it.toExecutable()) }
-    trim.toMethod().after { _, ip ->
-        if (ip !is String) ip else ipLabel(ip)?.let { ip + it } ?: ip
+    trim.toMethod().hook { chain ->
+        val ip = chain.proceed()
+        if (ip is String) ipLabel(ip)?.let { ip + it } ?: ip else ip
     }
 }

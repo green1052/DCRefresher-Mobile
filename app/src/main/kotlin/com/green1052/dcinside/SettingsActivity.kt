@@ -156,11 +156,19 @@ class SettingsActivity : ComponentActivity() {
     private fun Screen() {
         val rev = revision
         val p = prefs
+        val q = query.trim()
+        val groups = remember(q) {
+            patchGroups.mapNotNull { g ->
+                val patches = g.patches.filter {
+                    q.isEmpty() || it.title.contains(q, true) || it.summary.contains(q, true) ||
+                        it.options.any { o -> o.title.contains(q, true) }
+                }
+                if (patches.isEmpty()) null else g to patches
+            }
+        }
         val scroll = MiuixScrollBehavior()
         Scaffold(
-            topBar = {
-                TopAppBar(title = getString(R.string.app_name), subtitle = getString(R.string.app_description), scrollBehavior = scroll)
-            },
+            topBar = { TopAppBar(title = "DCRefresher Mobile", subtitle = "디시인사이드 개선 모듈", scrollBehavior = scroll) },
         ) { padding ->
             LazyColumn(
                 Modifier.fillMaxHeight().nestedScroll(scroll.nestedScrollConnection),
@@ -170,14 +178,9 @@ class SettingsActivity : ComponentActivity() {
                 item { AppCard(rev) }
                 item { SearchField() }
                 if (p == null) {
-                    item { Note(getString(R.string.settings_no_service)) }
+                    item { Note("프레임워크 미연결. 모듈을 활성화하세요.") }
                 } else {
-                    val q = query.trim()
-                    val groups = patchGroups.mapNotNull { g ->
-                        val patches = g.patches.filter { q.isEmpty() || it.title.contains(q, true) || it.summary.contains(q, true) }
-                        if (patches.isEmpty()) null else g to patches
-                    }
-                    if (groups.isEmpty()) item { Note(getString(R.string.settings_no_match, q)) }
+                    if (groups.isEmpty()) item { Note("'$q' 검색 결과 없음") }
                     items(groups, key = { it.first.title }) { (group, patches) -> GroupCard(p, group, patches, rev) }
                 }
                 item { Footer() }
@@ -186,9 +189,9 @@ class SettingsActivity : ComponentActivity() {
         dialog?.let { d ->
             WindowDialog(show = true, summary = d.message, onDismissRequest = { dialog = null }) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (d.confirm != null) TextButton(getString(R.string.cancel), { dialog = null }, Modifier.weight(1f))
+                    if (d.confirm != null) TextButton("취소", { dialog = null }, Modifier.weight(1f))
                     TextButton(
-                        d.confirm ?: getString(R.string.ok),
+                        d.confirm ?: "확인",
                         onClick = {
                             dialog = null
                             d.onConfirm()
@@ -208,8 +211,8 @@ class SettingsActivity : ComponentActivity() {
         }
         Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             BasicComponent(
-                title = getString(if (info != null) R.string.settings_framework_connected else R.string.settings_framework_disconnected),
-                summary = info ?: getString(R.string.settings_enable_module),
+                title = if (info != null) "프레임워크 연결됨" else "프레임워크 미연결",
+                summary = info ?: "모듈을 활성화하세요.",
                 startAction = { Dot(if (info != null) OK_COLOR else ERROR_COLOR) },
             )
         }
@@ -226,10 +229,10 @@ class SettingsActivity : ComponentActivity() {
             BasicComponent(
                 title = TARGET_NAME,
                 summary = listOfNotNull(
-                    pkg?.versionName?.let { getString(R.string.settings_version, it) } ?: getString(R.string.settings_not_installed),
-                    getString(if (inScope) R.string.settings_in_scope else R.string.settings_not_in_scope),
-                    getString(R.string.settings_running).takeIf { running },
-                ).joinToString(", ") + "\n" + getString(R.string.settings_restart_note),
+                    pkg?.versionName?.let { "v$it" } ?: "미설치",
+                    if (inScope) "범위 포함" else "범위 제외",
+                    "실행 중".takeIf { running },
+                ).joinToString(", ") + "\n설정 변경 시 앱이 자동 종료됩니다.",
                 startAction = {
                     bitmap?.let { Image(it, null, Modifier.padding(end = 14.dp).size(44.dp)) }
                 },
@@ -239,12 +242,12 @@ class SettingsActivity : ComponentActivity() {
                 onClick = {
                     s.requestScope(listOf(TARGET_PACKAGE), object : XposedService.OnScopeEventListener {
                         override fun onScopeRequestApproved(approved: List<String>) = onVisible { it.refresh() }
-                        override fun onScopeRequestFailed(message: String) = onVisible { it.dialog = Dialog(it.getString(R.string.settings_scope_failed, message)) }
+                        override fun onScopeRequestFailed(message: String) = onVisible { it.dialog = Dialog("범위 추가 실패: $message") }
                     })
                 },
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text(getString(R.string.settings_add_scope), color = MiuixTheme.colorScheme.onPrimary) }
+            ) { Text("범위에 추가", color = MiuixTheme.colorScheme.onPrimary) }
         }
     }
 
@@ -254,7 +257,7 @@ class SettingsActivity : ComponentActivity() {
             value = query,
             onValueChange = { query = it },
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            label = getString(R.string.settings_search),
+            label = "기능 검색",
             useLabelAsPlaceholder = true,
             singleLine = true,
             leadingIcon = {
@@ -275,9 +278,9 @@ class SettingsActivity : ComponentActivity() {
         Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
             BasicComponent(
                 title = group.title,
-                summary = getString(R.string.settings_group_count, on, group.patches.size),
+                summary = "$on/${group.patches.size}",
                 onClick = { if (!expanded.remove(id)) expanded += id },
-                onClickLabel = getString(if (open) R.string.settings_collapse else R.string.settings_expand),
+                onClickLabel = if (open) "접기" else "펼치기",
                 endActions = {
                     Icon(MiuixIcons.ChevronForward, null, Modifier.rotate(arrow), tint = MiuixTheme.colorScheme.onSurfaceVariantActions)
                 },
@@ -333,7 +336,7 @@ class SettingsActivity : ComponentActivity() {
                                 pendingText[opt.key] = it
                             },
                             modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                            singleLine = true,
+                            singleLine = false,
                         )
                     }
                 }
@@ -345,15 +348,15 @@ class SettingsActivity : ComponentActivity() {
     private fun Footer() {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(
-                getString(R.string.settings_app_info),
+                "앱 정보",
                 onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$TARGET_PACKAGE".toUri())) },
                 modifier = Modifier.weight(1f),
             )
             TextButton(
-                getString(R.string.settings_reset),
+                "초기화",
                 onClick = {
                     val p = prefs ?: return@TextButton
-                    dialog = Dialog(getString(R.string.settings_reset_confirm, TARGET_NAME), getString(R.string.settings_reset_action)) {
+                    dialog = Dialog("$TARGET_NAME 설정을 초기화할까요?", "초기화") {
                         pendingText.clear()
                         // clear() 대신 키별 remove: 원격 리스너 알림 보장.
                         p.edit { p.all.keys.forEach { remove(it) } }

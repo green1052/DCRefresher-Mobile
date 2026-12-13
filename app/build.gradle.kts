@@ -33,13 +33,17 @@ android {
     }
 
     buildFeatures.compose = true
+    androidResources.localeFilters += "ko"
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
 
     packaging.resources.merges += "META-INF/xposed/*"
     packaging.resources.excludes += listOf("META-INF/**/LICENSE*", "META-INF/*.version", "kotlin/**", "DebugProbesKt.bin")
 }
 
 dependencies {
-    implementation(libs.androidx.exifinterface)
     compileOnly(libs.libxposed.api)
     implementation(libs.libxposed.service)
     implementation(libs.dexkit)

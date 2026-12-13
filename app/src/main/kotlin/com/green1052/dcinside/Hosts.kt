@@ -10,8 +10,8 @@ import java.net.InetAddress
 import java.net.UnknownHostException
 
 @Volatile private var blockedHosts = emptySet<String>()
-private var dnsFilterInstalled = false
-private var webViewFilterInstalled = false
+private var hostFilterInstalled = false
+private val EMPTY_BYTES = ByteArray(0)
 
 fun isBlockedHost(host: String?): Boolean {
     val blocked = blockedHosts
@@ -23,11 +23,11 @@ fun isBlockedHost(host: String?): Boolean {
     return false
 }
 
-fun blockHosts(hosts: Collection<String>) {
+fun blockHosts(vararg hosts: String) {
     blockedHosts = blockedHosts + hosts.map { it.lowercase() }
-    if (dnsFilterInstalled) return
-    dnsFilterInstalled = true
-    // shortcut: DNS 훅만 사용; Cronet 자체 resolve는 미포함
+    if (hostFilterInstalled) return
+    hostFilterInstalled = true
+    // shortcut: DNS + WebView 훅만 사용; Cronet 자체 resolve는 미포함
     listOf(
         InetAddress::class.java.getMethod("getAllByName", String::class.java),
         InetAddress::class.java.getMethod("getByName", String::class.java),
@@ -36,16 +36,11 @@ fun blockHosts(hosts: Collection<String>) {
         if (isBlockedHost(host)) throw UnknownHostException(host)
         chain.proceed()
     }
-}
-
-fun blockWebViewHosts() {
-    if (webViewFilterInstalled) return
     WebViewClient::class.java
         .getDeclaredMethod("shouldInterceptRequest", WebView::class.java, WebResourceRequest::class.java)
         .hook { chain ->
             val host = (chain.getArg(1) as WebResourceRequest?)?.url?.host
-            if (isBlockedHost(host)) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0)))
+            if (isBlockedHost(host)) WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(EMPTY_BYTES))
             else chain.proceed()
         }
-    webViewFilterInstalled = true
 }

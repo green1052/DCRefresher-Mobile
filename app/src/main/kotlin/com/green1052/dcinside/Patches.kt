@@ -38,11 +38,24 @@ private val disableUpdatePopup = Patch(
     }.replace(false)
 }
 
+// 갤러리, 글쓰기 경고 목록은 모두 원격 설정의 warning_* 키로 읽고 빈 값이면 팝업을 띄우지 않는다.
+internal val hideWarningPopups = Patch(
+    key = "hide_warning_popups",
+    title = "경고 팝업 숨기기",
+    summary = "갤러리, 글쓰기 경고 팝업을 숨깁니다.",
+    default = false,
+) {
+    configMethod(String::class.java).hook { chain ->
+        if ((chain.getArg(0) as? String)?.startsWith("warning_") == true) "" else chain.proceed()
+    }
+}
+
 val patchGroups = listOf(
     PatchGroup("광고", adPatches),
     PatchGroup("추적 차단", trackingPatches),
     PatchGroup(
         "기능",
-        listOf(showIdentifier, showIpInfo, autoContinueSearch, searchByIdentifier, hideOfficialNotices, hidePageIndicators, disableUpdatePopup) + mediaPatches,
+        listOf(showIdentifier, showIpInfo, filterContent, autoContinueSearch, searchByIdentifier, hideOfficialNotices, hidePageIndicators, hideWarningPopups, disableUpdatePopup) +
+            mediaPatches + readPatches,
     ),
 )

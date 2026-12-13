@@ -11,16 +11,42 @@ import java.lang.reflect.Modifier
 
 // View.setTag 키는 상위 바이트가 2 이상이어야 하며 앱 리소스(0x7f)와 겹치지 않는 값 사용.
 private const val TAG_COLLAPSED = 0x5dc00001
-private var collapseHookInstalled = false
+private var collapseHooksInstalled = false
 
-private fun installCollapseHook() {
-    if (collapseHookInstalled) return
-    collapseHookInstalled = true
+private val setMeasuredDimension by lazy {
+    View::class.java.getDeclaredMethod("setMeasuredDimension", Int::class.java, Int::class.java).apply { isAccessible = true }
+}
+
+internal fun collapseView(view: View) {
+    view.setTag(TAG_COLLAPSED, true)
+    view.visibility = View.GONE
+}
+
+internal fun restoreView(view: View) {
+    if (view.getTag(TAG_COLLAPSED) == null) return
+    view.setTag(TAG_COLLAPSED, null)
+    view.visibility = View.VISIBLE
+}
+
+private val collapseHooked = mutableSetOf<String>()
+
+internal fun installCollapseHooks(vararg layouts: Class<*>) {
     val int = Int::class.javaPrimitiveType
-    listOf(LinearLayout::class.java, FrameLayout::class.java).forEach { c ->
+    // RecyclerView는 GONE 항목도 측정 크기로 배치하므로 0x0으로 접고 VISIBLE 복원을 차단.
+    (listOf(LinearLayout::class.java, FrameLayout::class.java) + layouts).forEach { c ->
+        if (!collapseHooked.add(c.name)) return@forEach
         c.getDeclaredMethod("onMeasure", int, int).hook { chain ->
-            val view = chain.thisObject as View
-            if (view.getTag(TAG_COLLAPSED) != null) view.collapse() else chain.proceed()
+            val v = chain.thisObject as View
+            if (v.getTag(TAG_COLLAPSED) != null) setMeasuredDimension.invoke(v, 0, 0) else chain.proceed()
+        }
+    }
+    if (collapseHooksInstalled) return
+    collapseHooksInstalled = true
+    View::class.java.getMethod("setVisibility", int).hook { chain ->
+        if (chain.getArg(0) != View.GONE && (chain.thisObject as View).getTag(TAG_COLLAPSED) != null) {
+            chain.proceedWithArg(0, View.GONE)
+        } else {
+            chain.proceed()
         }
     }
 }
@@ -33,7 +59,7 @@ private fun configClass() = findMethod("config.class") {
     }
 }.declaringClass
 
-private fun configMethod(returnType: Class<*>): Method = configClass().declaredMethods.single {
+internal fun configMethod(returnType: Class<*>): Method = configClass().declaredMethods.single {
     Modifier.isStatic(it.modifiers) && it.returnType == returnType &&
         it.parameterTypes.contentEquals(arrayOf(String::class.java))
 }
@@ -42,11 +68,10 @@ private fun configMethod(returnType: Class<*>): Method = configClass().declaredM
 private var configBoolHooked = false
 
 private fun configFalse(vararg keys: String) {
-    val getter = configMethod(Boolean::class.javaPrimitiveType!!)
     configFalseKeys = configFalseKeys + keys
     if (configBoolHooked) return
     configBoolHooked = true
-    getter.hook { chain ->
+    configMethod(Boolean::class.javaPrimitiveType!!).hook { chain ->
         if (chain.getArg(0) in configFalseKeys) false else chain.proceed()
     }
 }
@@ -61,25 +86,17 @@ private val blockAds = Patch(
             paramTypes("android.view.ViewGroup", "java.util.List", null, null)
             returnType("java.util.ArrayList")
         }
-    }.filterNot { Modifier.isAbstract(it.modifiers) }.forEach {
+    }.forEach {
         it.hook { chain ->
-            (chain.getArg(0) as? View)?.let { c ->
-                c.setTag(TAG_COLLAPSED, true)
-                c.visibility = View.GONE
-            }
+            (chain.getArg(0) as? View)?.let(::collapseView)
             ArrayList<Any?>()
         }
     }
-    installCollapseHook()
+    installCollapseHooks()
 
-    configMethod(List::class.java).hook { chain ->
-        val key = chain.getArg(0) as? String
-        if (key != null && (key.startsWith("onestore_ad_") || key.startsWith("ad_naver_"))) ArrayList<Any?>()
-        else chain.proceed()
-    }
-
+    configMethod(List::class.java).replace(emptyList<Any>())
     "com.kakao.adfit.ads.ba.BannerAdView".toClass().getMethod("loadAd").replace(null)
-    configFalse("onestore_read_like_bottom_ad_enable", "onestore_adrop_enable")
+    configFalse("onestore_read_like_bottom_ad_enable", "onestore_adrop_enable", "and_adrop_enable", "beta_adrop_enable")
 
     val postList = res("layout", "fragment_post_list")
     val quickAdIds = intArrayOf(res("id", "list_quick_ad_wrap"), res("id", "list_quick_ad_wrap_divider"))
@@ -89,7 +106,6 @@ private val blockAds = Patch(
             if (chain.getArg(0) == postList && root is View) {
                 for (id in quickAdIds) root.findViewById<View>(id)?.visibility = View.GONE
             }
-            root
         }
 }
 
@@ -98,23 +114,13 @@ private val hideAdViews = Patch(
     title = "본문 광고 영역 숨기기",
     summary = "본문과 댓글의 빈 광고 영역을 숨깁니다.",
 ) {
-    val types = listOf(
+    listOf(
         "PostReadImageAdView", "PostReadCommentBottomAdView",
         "PostReadCommentCenterAdView", "PostReadCommentTopAdView",
-    ).map { "com.dcinside.app.view.$it".toClass() }.toTypedArray()
-    val isAd = { v: Any? -> types.any { it.isInstance(v) } }
-    types.flatMap { it.declaredConstructors.asList() }.hookAll { chain ->
-        chain.proceed().also {
-            (chain.thisObject as View).apply {
-                setTag(TAG_COLLAPSED, true)
-                visibility = View.GONE
-            }
-        }
+    ).flatMap { "com.dcinside.app.view.$it".toClass().declaredConstructors.asList() }.forEach {
+        it.after { chain, _ -> collapseView(chain.thisObject as View) }
     }
-    View::class.java.getMethod("setVisibility", Int::class.javaPrimitiveType).hook { chain ->
-        if (isAd(chain.thisObject)) chain.proceedWithArg(0, View.GONE) else chain.proceed()
-    }
-    installCollapseHook()
+    installCollapseHooks()
 }
 
 private val blockAdHosts = Patch(
@@ -123,29 +129,23 @@ private val blockAdHosts = Patch(
     summary = "광고 SDK 서버 접속을 차단합니다.",
 ) {
     blockHosts(
-        listOf(
-            "doubleclick.net", "googlesyndication.com", "googleadservices.com", "mobileads.google.com",
-            "applovin.com", "applvn.com", "moloco.com", "adsmoloco.com",
-            "ad.daum.net", "ds.kakao.com", "cauly.co.kr", "fsnsys.com", "admixer.co.kr", "adpies.com",
-            "adrop.io", "veta.naver.com", "ad.dcinside.com",
-        )
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com", "mobileads.google.com",
+        "applovin.com", "applvn.com", "moloco.com", "adsmoloco.com",
+        "ad.daum.net", "ds.kakao.com", "cauly.co.kr", "fsnsys.com", "admixer.co.kr", "adpies.com",
+        "adrop.io", "veta.naver.com", "ad.dcinside.com",
     )
-    blockWebViewHosts()
 }
 
 private val blockTrackingHosts = Patch(
     key = "block_tracking_hosts",
     title = "추적 서버 차단",
-    summary = "분석·추적 서버 접속을 차단합니다.",
+    summary = "분석, 추적 서버 접속을 차단합니다.",
 ) {
     blockHosts(
-        listOf(
-            "app-measurement.com", "google-analytics.com", "firebase-settings.crashlytics.com",
-            "crashlyticsreports-pa.googleapis.com", "firebaselogging-pa.googleapis.com",
-            "wcs.naver.net", "nelo2-col.navercorp.com", "aem-kakao-collector.onkakao.net",
-        )
+        "app-measurement.com", "google-analytics.com", "firebase-settings.crashlytics.com",
+        "crashlyticsreports-pa.googleapis.com", "firebaselogging-pa.googleapis.com",
+        "wcs.naver.net", "nelo2-col.navercorp.com", "aem-kakao-collector.onkakao.net",
     )
-    blockWebViewHosts()
 }
 
 private val disableFirebaseAnalytics = Patch(

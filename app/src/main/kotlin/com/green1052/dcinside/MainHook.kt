@@ -53,9 +53,8 @@ class MainHook : XposedModule() {
         installFinished = true
         if (settingsChanged) endProcess()
         if (failed.isNotEmpty() && main) {
-            Instrumentation::class.java.getMethod("callApplicationOnCreate", Application::class.java).after { chain, r ->
-                Toast.makeText(chain.getArg(0) as Application, str(R.string.patch_failed, TAG, failed.joinToString("\n")), Toast.LENGTH_LONG).show()
-                r
+            Instrumentation::class.java.getMethod("callApplicationOnCreate", Application::class.java).after { chain, _ ->
+                Toast.makeText(chain.getArg(0) as Application, "$TAG 적용 실패:\n${failed.joinToString("\n")}", Toast.LENGTH_LONG).show()
             }
         }
     }

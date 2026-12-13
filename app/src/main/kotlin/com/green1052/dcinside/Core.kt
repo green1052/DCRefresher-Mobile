@@ -2,12 +2,10 @@ package com.green1052.dcinside
 
 import android.app.Application
 import android.content.SharedPreferences
-import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import android.view.View
-import androidx.annotation.StringRes
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.Chain
 import io.github.libxposed.api.XposedInterface.ExceptionMode
@@ -25,14 +23,9 @@ lateinit var hostApk: String
 
 private val currentApplication by lazy { Class.forName("android.app.ActivityThread").getMethod("currentApplication") }
 
-val appOrNull: Application? get() = runCatching { currentApplication.invoke(null) as Application? }.getOrNull()
-val app: Application get() = appOrNull ?: error("the host Application is not created yet")
-
-val moduleRes: Resources by lazy {
-    if (::xposed.isInitialized) app.packageManager.getResourcesForApplication(xposed.moduleApplicationInfo) else app.resources
-}
-
-fun str(@StringRes id: Int, vararg args: Any?): String = moduleRes.getString(id, *args)
+val app: Application
+    get() = runCatching { currentApplication.invoke(null) as? Application }.getOrNull()
+        ?: error("the host Application is not created yet")
 
 fun log(msg: String, t: Throwable? = null) {
     if (::xposed.isInitialized) xposed.log(Log.INFO, TAG, msg, t) else Log.i(TAG, msg, t)
@@ -71,7 +64,7 @@ fun Executable.hook(mode: ExceptionMode = ExceptionMode.DEFAULT, hooker: (Chain)
 
 fun Executable.before(f: (Chain) -> Unit) = hook { f(it); it.proceed() }
 
-fun Executable.after(f: (Chain, Any?) -> Any?) = hook { f(it, it.proceed()) }
+fun Executable.after(f: (Chain, Any?) -> Unit) = hook { c -> c.proceed().also { f(c, it) } }
 
 fun Executable.replace(value: Any?) = hook { value }
 
@@ -112,13 +105,4 @@ fun itemView(holder: Any): View {
         .apply { isAccessible = true }
         .also { itemViewField = it }
     return f.get(holder) as View
-}
-
-private val setMeasuredDimension by lazy {
-    View::class.java.getDeclaredMethod("setMeasuredDimension", Int::class.java, Int::class.java).apply { isAccessible = true }
-}
-
-/** RecyclerView는 GONE 항목도 측정 크기로 배치하므로 0x0으로 접음. */
-fun View.collapse() {
-    setMeasuredDimension.invoke(this, 0, 0)
 }

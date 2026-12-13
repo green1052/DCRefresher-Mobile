@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.media.ExifInterface
 import android.os.Build
 import android.text.style.ForegroundColorSpan
+import android.util.Base64
 import androidx.core.graphics.createBitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -18,6 +19,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.zip.CRC32
 
 @RunWith(AndroidJUnit4::class)
@@ -186,5 +189,44 @@ class DcinsideMediaTest {
         assertEquals(-1, parseIpPrefix("1.2.3.4.5"))
         assertEquals(-1, parseIpPrefix("1..2"))
         assertEquals(-1, parseIpPrefix("1.2.a"))
+    }
+
+    @Test
+    fun cleanUrlStripsTrackingAndUnwraps() {
+        assertEquals("https://example.com/a?id=1#top", cleanUrl("https://example.com/a?utm_source=x&id=1#top"))
+        assertEquals("https://example.com/", cleanUrl("https://example.com/?utm_source=x"))
+        assertEquals("https://example.com/?q=utm_a", cleanUrl("https://example.com/?q=utm_a"))
+        assertEquals("https://example.com/v?v=1", cleanUrl("https://www.youtube.com/redirect?q=https%3A%2F%2Fexample.com%2Fv%3Fv%3D1&redir_token=abc"))
+        assertEquals("https://example.com/x", cleanUrl("https://l.facebook.com/l.php?u=https%3A%2F%2Fexample.com%2Fx&h=abc"))
+        assertEquals("https://l.facebook.com/l.php?u=%2Flocal", cleanUrl("https://l.facebook.com/l.php?u=%2Flocal"))
+        assertEquals("market://details?id=x", cleanUrl("market://details?id=x"))
+    }
+
+    @Test
+    fun rulesMatchByIdIpDcconOrKeyword() {
+        val rules = parseRules("id:AbC\nip:1.2 유동\ndccon:77\n광고\n([")
+        assertEquals(4, rules.size)
+        fun m(rule: Int, name: String = "유동", id: String = "", ip: String = "", text: String = "", dccon: List<String> = emptyList()) =
+            rules[rule].matches(name, id, ip, text, dccon)
+        assertTrue(m(0, id = "xabcx"))
+        assertFalse(m(0, id = "xy"))
+        assertTrue(m(1, ip = "1.2.3.4"))
+        assertFalse(m(1, ip = "1.2.3.4", name = "고정닉"))
+        assertFalse(m(1))
+        assertTrue(m(2, dccon = listOf("https://dcimg5.dcinside.com/dccon/7/77777.png")))
+        assertFalse(m(2, dccon = listOf("7")))
+        assertTrue(m(3, text = "이건 광고"))
+        assertFalse(m(3))
+        assertFalse(Rule("ip:").matches("유동", "", "1.2.3.4", "", emptyList()))
+    }
+
+    @Test
+    fun ipLookupFlagsVpnAndForeign() {
+        val runs = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putShort(0).putShort(32768.toShort()).putShort(1).putShort(2).array()
+        val json = """{"orgs":["KT"],"countries":["","일본"],"meta":[0,0,1,0,1,0],"lists":[],"runs":"${Base64.encodeToString(runs, Base64.NO_WRAP)}"}"""
+        val (_, flags, _) = ipLookup(json)
+        assertEquals(FLAG_VPN, flags("1.2.3.4"))
+        assertEquals(FLAG_FOREIGN, flags("200.1.1.1"))
+        assertEquals(0, flags("bad"))
     }
 }

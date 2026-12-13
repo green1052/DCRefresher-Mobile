@@ -77,11 +77,10 @@ internal val autoContinueSearch = Patch(
     val viewType = adapter.declaredMethods.single {
         it.returnType == Int::class.javaPrimitiveType && it.parameterTypes.contentEquals(arrayOf(Int::class.javaPrimitiveType)) && !it.isBridge
     }
-    bind.after { chain, r ->
-        val type = runCatching { viewType.invoke(chain.thisObject, chain.getArg(1)) }.getOrNull()
-        if (type != 7) {
+    bind.after { chain, _ ->
+        if (runCatching { viewType.invoke(chain.thisObject, chain.getArg(1)) }.getOrNull() != 7) {
             presses = 0
-            return@after r
+            return@after
         }
         val now = SystemClock.elapsedRealtime()
         if (now - lastPress >= 2000 && presses < 30) {
@@ -89,7 +88,6 @@ internal val autoContinueSearch = Patch(
             presses++
             itemView(chain.getArg(0)!!).performClick()
         }
-        r
     }
 }
 
@@ -101,13 +99,13 @@ private val nicknames = ConcurrentHashMap<String, String>()
 private val gallogFetcher by lazy { Executors.newSingleThreadExecutor() }
 @Volatile private var typeSpinner = WeakReference<AdapterView<*>>(null)
 @Volatile private var typeCount = 0
-private var typeArrays: List<Array<String>>? = null
+private var cachedTypeArrays: List<Array<String>>? = null
 private val clearableEditText by lazy { "com.dcinside.app.view.ClearableEditText".toClass() }
 private val nickRegex = Regex("""<strong class="nick_name">(.*?)</strong>""")
 
-private fun resolveTypeArrays(): List<Array<String>>? = runCatching {
+private fun typeArrays(): List<Array<String>>? = cachedTypeArrays ?: runCatching {
     listOf("search_type", "search_type_nc").map { app.resources.getStringArray(res("array", it)) }
-}.onFailure { log("dcinside: search type arrays") }.getOrNull()
+}.onFailure { log("dcinside: search type arrays") }.getOrNull()?.also { cachedTypeArrays = it }
 
 private fun typedText(spinner: AdapterView<*>): String? {
     val cls = clearableEditText
@@ -118,7 +116,7 @@ private fun typedText(spinner: AdapterView<*>): String? {
 
 internal val searchByIdentifier = Patch(
     key = "search_by_identifier",
-    title = "식별코드·IP 검색",
+    title = "식별코드, IP 검색",
     summary = "검색 타입 선택 또는 id:/ip: 접두사로 작성자를 필터링합니다.",
 ) {
     val adapter = searchAdapter()
@@ -136,6 +134,7 @@ internal val searchByIdentifier = Patch(
     val keywordFields = fragment.declaredFields.filter {
         !Modifier.isStatic(it.modifiers) && it.type == String::class.java
     }.onEach { it.isAccessible = true }
+    val spinnerItem = res("layout", "view_spinner_item")
 
     fun extended(arr: Array<String>): Array<String> = arr + "식별코드" + "IP"
 
@@ -143,16 +142,15 @@ internal val searchByIdentifier = Patch(
         .getDeclaredConstructor(Context::class.java, Int::class.javaPrimitiveType, Array<Any>::class.java)
         .hook { chain ->
             val arg = chain.getArg(2) as? Array<*> ?: return@hook chain.proceed()
-            val arrays = typeArrays ?: resolveTypeArrays()?.also { typeArrays = it } ?: return@hook chain.proceed()
+            val arrays = typeArrays() ?: return@hook chain.proceed()
             val base = arrays.firstOrNull { arr -> arg.size == arr.size && arr.indices.all { arg[it] == arr[it] } }
                 ?: return@hook chain.proceed()
             chain.proceedWithArg(2, extended(base))
         }
 
-    val setAdapter = Spinner::class.java.getDeclaredMethod("setAdapter", SpinnerAdapter::class.java)
-    setAdapter.hook { chain ->
+    Spinner::class.java.getDeclaredMethod("setAdapter", SpinnerAdapter::class.java).hook { chain ->
         val spinner = chain.thisObject as? AdapterView<*>
-        val arrays = typeArrays ?: resolveTypeArrays()?.also { typeArrays = it } ?: return@hook chain.proceed()
+        val arrays = typeArrays() ?: return@hook chain.proceed()
         val incoming = chain.getArg(0) as? ArrayAdapter<*>
         val base = incoming?.let { a ->
             arrays.firstOrNull { arr -> a.count >= arr.size && arr.indices.all { a.getItem(it) == arr[it] } }
@@ -161,22 +159,19 @@ internal val searchByIdentifier = Patch(
         typeSpinner = WeakReference(spinner)
         typeCount = base.size
         if (incoming.count == base.size) {
-            setAdapter.invoke(spinner, ArrayAdapter(spinner.context, res("layout", "view_spinner_item"), extended(base)))
-            null
+            chain.proceedWithArg(0, ArrayAdapter(spinner.context, spinnerItem, extended(base)))
         } else chain.proceed()
     }
 
-    fun matches(item: Any) = identifier?.let { f ->
-        val v = (if (f.kind == "id") userId else ip).invoke(item) as? String
-        v != null && f.value.isNotEmpty() && v.contains(f.value, ignoreCase = true)
-    } ?: true
-
     filter.before { chain ->
         val response = chain.getArg(0) ?: return@before
-        if (identifier == null) return@before
+        val f = identifier ?: return@before
+        val getter = if (f.kind == "id") userId else ip
         runCatching {
             @Suppress("UNCHECKED_CAST")
-            (gallList.invoke(response) as? MutableList<Any?>)?.removeAll { !matches(it ?: return@removeAll true) }
+            (gallList.invoke(response) as? MutableList<Any?>)?.removeAll { item ->
+                item == null || (getter.invoke(item) as? String)?.contains(f.value, true) != true
+            }
         }.onFailure { log("dcinside: identifier filter", it) }
     }
 
@@ -239,8 +234,10 @@ internal val searchByIdentifier = Patch(
                 gallogFetcher.execute {
                     val fetched = gallogNickname(value)
                     mainHandler.post {
-                        if (nicknames.size > 2000) nicknames.clear()
-                        nicknames[value] = fetched ?: ""
+                        if (fetched != null) {
+                            if (nicknames.size > 2000) nicknames.clear()
+                            nicknames[value] = fetched
+                        }
                         val target = fragRef.get() ?: return@post
                         searchAs(target, fetched)
                         resuming = true

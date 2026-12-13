@@ -3,8 +3,8 @@ package com.green1052.dcinside
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
+import android.media.ExifInterface
 import android.os.Build
-import androidx.exifinterface.media.ExifInterface
 import org.luckypray.dexkit.query.enums.StringMatchType
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -19,12 +19,13 @@ private val allowDownload = Option("post_media_allow_download", "동영상 다�
 
 private val postMedia = Patch(
     key = "post_media",
-    title = "움짤·동영상 제어",
+    title = "움짤, 동영상 제어",
     summary = "움짤 재생 제어와 동영상 저장을 허용합니다.",
     options = listOf(gifControls, allowDownload),
 ) {
     val gif = gifControls.value
     val download = allowDownload.value
+    if (!gif && !download) return@Patch
     val builder = findMethod("media.read_builder") {
         matcher {
             paramTypes(null, "com.dcinside.app.model.PostInfo")
@@ -54,14 +55,19 @@ private val playerNoCopy = Regex("""(app\.dcinside\.com/movie/player[^"']*?[?&;]
 
 internal fun postMediaHtml(html: String, gif: Boolean, download: Boolean): String {
     var out = html
-    if (gif) out = imgTag.replace(out) { m ->
-        val tag = m.value
-        val mp4 = attrMp4.find(tag)?.groupValues?.get(1)
-        val classes = attrClass.find(tag)?.groupValues?.get(1)
-        if (mp4.isNullOrEmpty() || classes?.split(' ')?.contains("gif") != true) tag
-        else """<video controls playsinline autoplay muted loop poster="${attrSrc.find(tag)?.groupValues?.get(1).orEmpty()}" src="$mp4"></video>"""
+    if (gif && out.contains("data-mp4", ignoreCase = true)) {
+        out = imgTag.replace(out) { m ->
+            val tag = m.value
+            val mp4 = attrMp4.find(tag)?.groupValues?.get(1)
+            if (mp4.isNullOrEmpty()) return@replace tag
+            if (attrClass.find(tag)?.groupValues?.get(1)?.split(' ')?.contains("gif") != true) tag
+            else """<video controls playsinline autoplay muted loop poster="${attrSrc.find(tag)?.groupValues?.get(1).orEmpty()}" src="$mp4"></video>"""
+        }
     }
-    if (download) out = playerNoCopy.replace(noDownload.replace(out, "$1")) { it.groupValues[1] + "1" }
+    if (download) {
+        if (out.contains("nodownload", ignoreCase = true)) out = noDownload.replace(out, "$1")
+        if ("is_copy=0" in out) out = playerNoCopy.replace(out) { it.groupValues[1] + "1" }
+    }
     return out
 }
 
@@ -119,10 +125,17 @@ internal fun webpQuality(): Int? =
     if (uploadWebp.value) (uploadWebpQuality.value.trim().toIntOrNull() ?: 80).coerceIn(10, 100) else null
 
 internal fun cleanUpload(src: File, dir: File, webpQuality: Int? = null): File? {
-    val clean = stripUpload(src, dir)
-    if (webpQuality == null) return clean
-    val webp = runCatching { toWebp(clean ?: src, dir, webpQuality) }.onFailure { log("WebP not made: $src", it) }.getOrNull()
-    return webp?.also { clean?.delete() } ?: clean
+    if (webpQuality != null) {
+        val webp = runCatching { toWebp(src, dir, webpQuality) }.onFailure { log("WebP not made: $src", it) }.getOrNull()
+        if (webp != null) return webp
+    }
+    return stripUpload(src, dir)
+}
+
+private fun prepareOutDir(dir: File) {
+    dir.mkdirs()
+    val now = System.currentTimeMillis()
+    dir.listFiles()?.forEach { if (now - it.lastModified() > 86_400_000) it.delete() }
 }
 
 @Suppress("DEPRECATION")
@@ -131,7 +144,8 @@ private val WEBP_LOSSY = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.
 private const val PNG_SIGNATURE = "\u0089PNG\r\n\u001a\n"
 
 private fun toWebp(src: File, dir: File, quality: Int): File? {
-    val head = ByteArray(8).also { h -> src.inputStream().use { it.read(h) } }
+    val head = ByteArray(8)
+    if (src.inputStream().use { it.read(head) } < 8) return null
     val jpeg = head.u8(0) == 0xFF && head.u8(1) == 0xD8
     val png = String(head, Charsets.ISO_8859_1) == PNG_SIGNATURE
     if (!jpeg && !png || src.length() > MAX_IMAGE_BYTES) return null
@@ -147,7 +161,7 @@ private fun toWebp(src: File, dir: File, quality: Int): File? {
         decoded.recycle()
     }
     if (webp.size >= data.size) return null
-    dir.mkdirs()
+    prepareOutDir(dir)
     return File(dir, "${UUID.randomUUID()}.webp").apply { writeBytes(webp) }
 }
 
@@ -190,9 +204,7 @@ private fun stripUpload(src: File, dir: File): File? {
         else -> stripMetadata(src.readBytes()) ?: return null.also { log("upload format not stripped, sent as is: $src") }
     }
 
-    dir.mkdirs()
-    val now = System.currentTimeMillis()
-    dir.listFiles()?.forEach { if (now - it.lastModified() > 86_400_000) it.delete() }
+    prepareOutDir(dir)
     val ext = src.extension
     val out = File(dir, UUID.randomUUID().toString() + if (ext.isEmpty()) "" else ".$ext")
     if (stripped == null) {
@@ -201,7 +213,7 @@ private fun stripUpload(src: File, dir: File): File? {
         return out
     }
     out.writeBytes(stripped)
-    if (head[0] == 0xFF.toByte() && head[1] == 0xD8.toByte()) {
+    if (head.u8(0) == 0xFF && head.u8(1) == 0xD8) {
         val orientation = ExifInterface(src.path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         if (orientation != ExifInterface.ORIENTATION_NORMAL) ExifInterface(out.path).run {
             setAttribute(ExifInterface.TAG_ORIENTATION, orientation.toString())

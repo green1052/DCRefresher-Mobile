@@ -1,21 +1,6 @@
 package com.green1052.dcinside
 
 import android.view.View
-import java.lang.reflect.Method
-
-private fun galleryListHandler() = findMethod("notice.gallery_handler") {
-    matcher {
-        returnType("void")
-        paramTypes(null, "int", null)
-        addInvoke {
-            declaredClass(listResponse().name)
-            returnType("java.util.List")
-            paramCount(0)
-        }
-    }
-}
-
-private fun galleryPosts(handler: Method) = serializedGetters(handler.parameterTypes[0], "gall_list").first()
 
 internal val hideOfficialNotices = Patch(
     key = "hide_official_notices",
@@ -25,14 +10,24 @@ internal val hideOfficialNotices = Patch(
 ) {
     val postItem = "com.dcinside.app.response.PostItem".toClass()
     val name = serializedGetters(postItem, "name").first()
-    fun official(post: Any?) = postItem.isInstance(post) && name.invoke(post) == "운영자"
-
-    val handler = galleryListHandler()
-    val posts = galleryPosts(handler)
+    val handler = findMethod("notice.gallery_handler") {
+        matcher {
+            returnType("void")
+            paramTypes(null, "int", null)
+            addInvoke {
+                declaredClass(listResponse().name)
+                returnType("java.util.List")
+                paramCount(0)
+            }
+        }
+    }
+    val posts = serializedGetters(handler.parameterTypes[0], "gall_list").first()
     handler.before { chain ->
         if ((chain.getArg(2) as? Enum<*>)?.name == "NOTICE") {
             @Suppress("UNCHECKED_CAST")
-            try { (posts.invoke(chain.getArg(0)) as? MutableList<Any?>)?.removeAll { official(it) } } catch (_: Exception) {}
+            try {
+                (posts.invoke(chain.getArg(0)) as? MutableList<Any?>)?.removeAll { postItem.isInstance(it) && name.invoke(it) == "운영자" }
+            } catch (_: Exception) {}
         }
     }
 }
@@ -49,9 +44,10 @@ internal val hidePageIndicators = Patch(
         .getMethod("findContainingViewHolder", View::class.java).returnType
     findMethods("page_indicator.binders") { matcher { usingNumbers(id) } }
         .ifEmpty { error("page_indicator.binders: no match") }
-        .hookAll { chain ->
-            chain.proceed().also {
-                chain.args.firstOrNull { holder.isInstance(it) }?.let { itemView(it).findViewById<View>(text)?.visibility = View.GONE }
+        .forEach { method ->
+            val idx = method.parameterTypes.indexOfFirst { holder.isAssignableFrom(it) }
+            if (idx >= 0) method.after { chain, _ ->
+                chain.getArg(idx)?.let { itemView(it).findViewById<View>(text)?.visibility = View.GONE }
             }
         }
 }

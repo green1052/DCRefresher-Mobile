@@ -5,9 +5,9 @@ import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.result.MethodData
 import org.luckypray.dexkit.wrap.DexMethod
 import java.io.File
-import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.Properties
 
 object Dex {
@@ -51,8 +51,10 @@ object Dex {
                 runCatching {
                     tmp.outputStream().use { cache.store(it, null) }
                     check(tmp.renameTo(cacheFile)) { "rename failed" }
-                }.onFailure { log("DexKit cache not saved: $cacheFile", it) }
-                tmp.delete()
+                }.onFailure {
+                    tmp.delete()
+                    log("DexKit cache not saved: $cacheFile", it)
+                }
             }
         }
     }
@@ -81,8 +83,10 @@ fun <T> List<T>.one(key: String): T =
     singleOrNull() ?: error("$key: expected 1 match, found $size ${take(4)}")
 
 fun String.toMethod(): Method = DexMethod(this).getMethodInstance(classLoader).apply { isAccessible = true }
-private fun String.toConstructor(): Constructor<*> = DexMethod(this).getConstructorInstance(classLoader).apply { isAccessible = true }
-fun String.toExecutable(): Executable = if (DexMethod(this).isConstructor) toConstructor() else toMethod()
+
+fun String.toExecutable(): Executable = DexMethod(this).run {
+    if (isConstructor) getConstructorInstance(classLoader) else getMethodInstance(classLoader)
+}.apply { isAccessible = true }
 
 fun findMethod(key: String, query: FindMethod.() -> Unit): Method =
     Dex.cached(key) { findMethod(query).one(key).descriptor }.toMethod()
@@ -91,4 +95,6 @@ fun cachedLines(key: String, compute: DexKitBridge.() -> List<String>): List<Str
     Dex.cached(key) { compute().joinToString("\n") }.lines().filter(String::isNotEmpty)
 
 fun findMethods(key: String, query: FindMethod.() -> Unit): List<Method> =
-    cachedLines(key) { findMethod(query).map { it.descriptor } }.map { it.toMethod() }
+    cachedLines(key) {
+        findMethod(query).filterNot { Modifier.isAbstract(it.modifiers) }.map { it.descriptor }
+    }.map { it.toMethod() }

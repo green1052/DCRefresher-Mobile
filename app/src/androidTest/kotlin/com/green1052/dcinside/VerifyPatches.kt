@@ -30,7 +30,14 @@ class VerifyPatches {
         assertTrue("cache/dcinside.apk not found", apk.exists())
         classLoader = DexClassLoader(apk.path, ctx.codeCacheDir.path, null, ClassLoader.getSystemClassLoader().parent)
         prefs = ctx.getSharedPreferences("verify_$PREFS_KEY", 0).apply {
-            edit(commit = true) { clear(); allPatches.forEach { putBoolean(it.key, true) } }
+            edit(commit = true) {
+                clear()
+                allPatches.forEach { p ->
+                    putBoolean(p.key, true)
+                    p.options.forEach { if (it.default is Boolean) putBoolean(it.key, true) }
+                }
+                putString("filter_rules", "id:x\nip:1.2 유동\ndccon:1\n키워드")
+            }
         }
         hostApk = apk.path
         val cache = dexCacheFile(ctx.cacheDir).apply { delete() }
