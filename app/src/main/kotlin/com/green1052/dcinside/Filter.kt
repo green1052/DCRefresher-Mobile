@@ -82,8 +82,9 @@ internal val filterContent = Patch(
             val i = m.parameterTypes.indexOfFirst { holder.isAssignableFrom(it) }
             if (i < 0) return@forEach
             m.hook { chain ->
+                val outer = binding.get()
                 binding.set(chain.getArg(i))
-                try { chain.proceed() } finally { binding.remove() }
+                try { chain.proceed() } finally { binding.set(outer) }
             }
         }
     }
@@ -95,10 +96,10 @@ internal val filterContent = Patch(
     val pIp = serializedGetters(item, "ip").first()
     val pText = if (rules.any { it.kind == null }) serializedGetters(item, "subject").first() else null
     scope("filter.post_callers") { findMethod { matcher { addInvoke(methodData(pName).descriptor) } }.map { it.descriptor } }
-    pName.before { chain ->
-        val view = binding.get()?.let(::itemView) ?: return@before
-        val post = chain.thisObject ?: return@before
-        mark(view, hidden(str(pId, post), str(pIp, post), str(pName, post), { str(pText, post) }, { emptyList() }))
+    pName.after { chain, result ->
+        val view = binding.get()?.let(::itemView) ?: return@after
+        val post = chain.thisObject ?: return@after
+        mark(view, hidden(str(pId, post), str(pIp, post), result as? String ?: "", { str(pText, post) }, { emptyList() }))
     }
 
     val commentLine = findMethod("identifier.comment_line") {

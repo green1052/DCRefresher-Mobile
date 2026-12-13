@@ -129,10 +129,12 @@ internal val imageMenuTools = Patch(
             anchor = row.id
         }
         add("이미지 검색") {
-            root.context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(imageSearchEngine.value + URLEncoder.encode(url, "UTF-8")))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            )
+            runCatching {
+                root.context.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(imageSearchEngine.value + URLEncoder.encode(url, "UTF-8")))
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.onFailure { Toast.makeText(root.context, "열 수 있는 브라우저가 없습니다.", Toast.LENGTH_SHORT).show() }
             dismiss.invoke(fragment)
         }
         add("이미지 주소 복사") {

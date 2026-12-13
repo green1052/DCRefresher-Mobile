@@ -46,14 +46,14 @@ private val WRAPPERS = mapOf(
 )
 
 /** 리다이렉트 포장을 풀고 추적 매개변수를 뺀다. 그 외 인코딩은 원문 그대로 둔다. */
-internal fun cleanUrl(url: String): String {
+internal fun cleanUrl(url: String, depth: Int = 0): String {
     if (!url.startsWith("http", ignoreCase = true)) return url
     val uri = Uri.parse(url)
     val host = uri.host?.lowercase()?.removePrefix("www.")
     val inner = WRAPPERS[host]?.takeIf {
         (host != "google.com" || uri.path == "/url") && (host != "youtube.com" || uri.path == "/redirect")
     }?.let { uri.getQueryParameter(it) }
-    if (inner?.startsWith("http", ignoreCase = true) == true) return cleanUrl(inner)
+    if (depth < 3 && inner?.startsWith("http", ignoreCase = true) == true) return cleanUrl(inner, depth + 1)
     val base = url.substringBefore('#')
     val q = base.indexOf('?')
     if (q < 0) return url

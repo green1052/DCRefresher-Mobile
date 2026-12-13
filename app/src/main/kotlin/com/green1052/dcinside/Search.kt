@@ -239,9 +239,10 @@ internal val searchByIdentifier = Patch(
                             nicknames[value] = fetched
                         }
                         val target = fragRef.get() ?: return@post
-                        searchAs(target, fetched)
                         resuming = true
                         try {
+                            // 조회 중에 화면을 떠난 경우 이미 뷰가 파괴되어 있어 예외가 날 수 있다.
+                            searchAs(target, fetched)
                             starter.invoke(target, 1, true)
                         } catch (e: Throwable) {
                             log("dcinside: resume search failed", e)

@@ -242,4 +242,30 @@ class DcinsideMediaTest {
         assertTrue(best.containsAll(listOf(50, 35, 36, 38, 37, 39, 7)))
         assertFalse(2 in best)
     }
+
+    @Test
+    fun cleanUrlCapsUnwrapDepth() {
+        var url = "https://example.com/?utm_a=1"
+        repeat(5) { url = "https://l.facebook.com/l.php?u=" + java.net.URLEncoder.encode(url, "UTF-8") }
+        // 감싸는 횟수가 아무리 많아도 3번까지만 푼다.
+        assertTrue(cleanUrl(url).startsWith("https://l.facebook.com/"))
+        assertEquals("https://example.com/", cleanUrl("https://example.com/?utm_a=1"))
+    }
+
+    @Test
+    fun hideIsoMetadataZeroesPayload() {
+        fun box(type: String, payload: ByteArray) =
+            ByteBuffer.allocate(8 + payload.size).putInt(8 + payload.size).put(type.toByteArray()).put(payload).array()
+        val secret = "GPS+37.5665".toByteArray()
+        val file = File.createTempFile("meta", ".mp4", InstrumentationRegistry.getInstrumentation().targetContext.cacheDir)
+        try {
+            file.writeBytes(box("ftyp", "isom".toByteArray()) + box("moov", box("udta", secret)))
+            assertTrue(hideIsoMetadata(file))
+            val bytes = file.readBytes()
+            assertEquals("free", String(bytes, 24, 4, Charsets.ISO_8859_1))
+            assertTrue(bytes.copyOfRange(28, 28 + secret.size).all { it == 0.toByte() })
+        } finally {
+            file.delete()
+        }
+    }
 }

@@ -162,7 +162,7 @@ internal fun activityOf(id: String): Activity? {
     val now = System.currentTimeMillis()
     val cached = activities[id]
     if (cached == null || now - cached.at > if (cached.posts < 0) 300_000 else 3_600_000) {
-        if (activities.size > 2000) activities.clear()
+        if (activities.size > 2000) activities.entries.removeAll { now - it.value.at > 3_600_000 }
         activities[id] = Activity(cached?.posts ?: -1, cached?.comments ?: 0, now)
         activityFetcher.execute {
             val fetched = fetchActivity(id)

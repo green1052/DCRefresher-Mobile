@@ -22,6 +22,8 @@ internal const val FLAG_FOREIGN = 2
 @Volatile internal var ipFlags: (String) -> Int = { 0 }
 
 internal val dbLoader by lazy {
+    // IP 표시만 켠 경우에도 DB가 로드되면 화면을 다시 그리게 한다.
+    watchResumedActivity()
     thread {
         if (Application.getProcessName() != TARGET_PACKAGE) return@thread
         val dir = File(dataDir, "dcrefresher").apply { mkdirs() }

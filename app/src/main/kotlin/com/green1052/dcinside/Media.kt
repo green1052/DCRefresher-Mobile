@@ -208,7 +208,7 @@ private fun stripUpload(src: File, dir: File): File? {
     val ext = src.extension
     val out = File(dir, UUID.randomUUID().toString() + if (ext.isEmpty()) "" else ".$ext")
     if (stripped == null) {
-        src.copyTo(out)
+        try { src.copyTo(out) } catch (e: Exception) { out.delete(); throw e }
         if (!hideIsoMetadata(out)) return null.also { out.delete(); log("media boxes not parsed, sent as is: $src") }
         return out
     }
@@ -372,6 +372,15 @@ internal fun hideIsoMetadata(file: File): Boolean = RandomAccessFile(file, "rw")
                 in ISO_METADATA -> {
                     raf.seek(p + 4)
                     raf.write(ISO_FREE)
+                    // 종류만 바꾸면 위치, 카메라 정보가 그대로 남으므로 본문도 지운다.
+                    val zero = ByteArray(64 * 1024)
+                    var left = size - header
+                    while (left > 0) {
+                        val n = minOf(left, zero.size.toLong()).toInt()
+                        raf.seek(p + size - left)
+                        raf.write(zero, 0, n)
+                        left -= n
+                    }
                 }
                 in ISO_TIMED -> {
                     raf.seek(p + header)
