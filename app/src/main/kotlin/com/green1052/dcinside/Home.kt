@@ -82,15 +82,28 @@ internal val gifAsVideo = Patch(
     }
 }
 
-private val imageSearchEngine = Option("image_search_engine", "이미지 검색 주소", "https://lens.google.com/uploadbyurl?url=")
+private val imageMenuSearch = Option("image_menu_search", "이미지 검색", true)
+private val imageSearchEngine = Option("image_search_engine", "이미지 검색 주소", "https://saucenao.com/search.php?url=")
+private val imageMenuCopy = Option("image_menu_copy", "이미지 주소 복사", true)
+
+/** 이미지 검색 주소. 본문 이미지(viewimage.php)는 이 형태로 바꿔야 검색 사이트에서 제대로 받는다. 디시 본문 이미지가 아니거나 검색 주소가 비었으면 null. */
+internal fun imageSearchUrl(engine: String, src: String): String? {
+    if (engine.isBlank() || !src.contains("viewimage.php")) return null
+    val image = Uri.parse(src)
+    val link = Uri.Builder().scheme(image.scheme).authority("image.dcinside.com").appendPath("dccon.php").encodedQuery(image.encodedQuery).build()
+    return engine + URLEncoder.encode(link.toString(), "UTF-8")
+}
 
 internal val imageMenuTools = Patch(
     key = "image_menu_tools",
     title = "이미지 메뉴 확장",
     summary = "본문 이미지 길게 누름 메뉴에 이미지 검색, 주소 복사를 추가합니다.",
     default = false,
-    options = listOf(imageSearchEngine),
+    options = listOf(imageMenuSearch, imageSearchEngine, imageMenuCopy),
 ) {
+    val search = imageMenuSearch.value
+    val copy = imageMenuCopy.value
+    if (!search && !copy) return@Patch
     val fragmentClass = findMethod("image_menu.fragment") {
         matcher { name("onCreateView"); usingNumbers(res("layout", "view_setting_image_block")) }
     }.declaringClass
@@ -137,16 +150,15 @@ internal val imageMenuTools = Patch(
             wrap.addView(row, lp as ViewGroup.LayoutParams)
             anchor = row.id
         }
-        add("이미지 검색") {
-            runCatching {
-                root.context.startActivity(
-                    Intent(Intent.ACTION_VIEW, Uri.parse(imageSearchEngine.value + URLEncoder.encode(url, "UTF-8")))
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                )
-            }.onFailure { Toast.makeText(root.context, "열 수 있는 브라우저가 없습니다.", Toast.LENGTH_SHORT).show() }
-            dismiss.invoke(fragment)
+        if (search) imageSearchUrl(imageSearchEngine.value, url)?.let { link ->
+            add("이미지 검색") {
+                runCatching {
+                    root.context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }.onFailure { Toast.makeText(root.context, "열 수 있는 브라우저가 없습니다.", Toast.LENGTH_SHORT).show() }
+                dismiss.invoke(fragment)
+            }
         }
-        add("이미지 주소 복사") {
+        if (copy) add("이미지 주소 복사") {
             val context = root.context
             (context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .setPrimaryClip(ClipData.newPlainText("image", url))

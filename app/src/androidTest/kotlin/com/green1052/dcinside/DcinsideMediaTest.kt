@@ -215,6 +215,17 @@ class DcinsideMediaTest {
     }
 
     @Test
+    fun imageSearchUrlRewritesViewImageLinks() {
+        val engine = "https://saucenao.com/search.php?url="
+        assertEquals(
+            "${engine}https%3A%2F%2Fimage.dcinside.com%2Fdccon.php%3Fno%3Dabc%26capture%3D.jpg",
+            imageSearchUrl(engine, "https://dcimg5.dcinside.co.kr/viewimage.php?no=abc&capture=.jpg"),
+        )
+        assertNull(imageSearchUrl(engine, "https://example.com/a.jpg"))
+        assertNull(imageSearchUrl(" ", "https://dcimg5.dcinside.co.kr/viewimage.php?no=abc"))
+    }
+
+    @Test
     fun rulesMatchByIdIpDcconOrKeyword() {
         val rules = parseRules("id:AbC\nip:1.2 유동\ndccon:77\n광고\n([")
         assertEquals(4, rules.size)
