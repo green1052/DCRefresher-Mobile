@@ -179,6 +179,18 @@ class DcinsideMediaTest {
     }
 
     @Test
+    fun badgeColorFollowsOption() {
+        val bans = BadgeColor.BAN.color
+        try {
+            BadgeColor.BAN.color = 0xFF123456.toInt()
+            val styled = applyBadgeSpans(badge(" [x]", BadgeColor.BAN))!!
+            assertEquals(0xFF123456.toInt(), styled.getSpans(0, styled.length, ForegroundColorSpan::class.java).single().foregroundColor)
+        } finally {
+            BadgeColor.BAN.color = bans
+        }
+    }
+
+    @Test
     fun parseIpPrefixValidatesAndExtracts() {
         assertEquals((185 shl 8) or 104, parseIpPrefix("185.104"))
         assertEquals((1 shl 8) or 2, parseIpPrefix("1.2.3.4"))

@@ -37,6 +37,7 @@ class Option<T : Any>(val key: String, val title: String, val default: T) {
         get() = when (default) {
             is Boolean -> prefs.getBoolean(key, default)
             is String -> prefs.getString(key, default)
+            is Int -> prefs.getInt(key, default)
             else -> error("unsupported option type")
         } as T
 }

@@ -21,18 +21,23 @@ import java.util.concurrent.Executors
 private val authorLine = ThreadLocal<Any?>()
 
 private val showBans = Option("show_identifier_bans", "차단 갤러리 표시", true)
+private val colorBans = Option("show_identifier_color_bans", "차단 갤러리 색", BadgeColor.BAN.color)
 private val showActivity = Option("show_identifier_activity", "글댓비 표시", true)
 private val lowActivity = Option("show_identifier_low_activity", "깡계 기준 (0이면 끔)", "100")
+private val colorLow = Option("show_identifier_color_low_activity", "깡계 색", BadgeColor.LOW_ACTIVITY.color)
 
 internal val showIdentifier = Patch(
     key = "show_identifier",
     title = "식별코드 표시",
     summary = "닉네임 옆에 식별코드를 표시합니다.",
-    options = listOf(showBans, showActivity, lowActivity),
+    options = listOf(showBans, colorBans, showActivity, lowActivity, colorLow),
 ) {
     val bans = showBans.value
     val activity = showActivity.value
     val low = lowActivity.value.trim().toIntOrNull() ?: 0
+    // 색은 뱃지가 span을 만들 때 읽는 열거형에 담는다. 설정을 바꾸면 앱이 다시 켜지므로 여기서 한 번만 정한다.
+    BadgeColor.BAN.color = colorBans.value
+    BadgeColor.LOW_ACTIVITY.color = colorLow.value
     if (bans) dbLoader
     styleBadges()
     if (activity) watchResumedActivity()
@@ -88,7 +93,7 @@ internal val showIdentifier = Patch(
     }
 }
 
-internal enum class BadgeColor(val color: Int) {
+internal enum class BadgeColor(var color: Int) {
     ID(0xFF999999.toInt()),
     BAN(0xFFE8645F.toInt()),
     LOW_ACTIVITY(0xFFFF0000.toInt()),
