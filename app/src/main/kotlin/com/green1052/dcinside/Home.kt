@@ -11,6 +11,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
 import android.widget.Toast
+import java.lang.reflect.Modifier
 import java.net.URLEncoder
 
 private val homeBest = Option("home_best", "추천 게시글", false)
@@ -22,8 +23,11 @@ private val homeRecent = Option("home_recent", "최근 방문 갤러리", false)
 internal fun hiddenHomeTypes(best: Boolean, galleries: Boolean, crowd: Boolean, recent: Boolean): Set<Int> = buildSet {
     if (best || galleries) addAll(listOf(45, 41, 4, 9, 6))
     if (best) addAll(listOf(50, 35, 36, 38, 37, 39, 7))
-    if (crowd) addAll(listOf(3, 43))
-    if (recent) addAll(listOf(2, 46))
+    // 회색 간격(43은 실북갤과 추천 글 사이, 46은 최근 방문과 실북갤 사이)은 양옆 항목이 사라지면 회색 띠만 남으므로 같이 뺀다.
+    if (crowd || best) add(43)
+    if (recent || crowd) add(46)
+    if (crowd) add(3)
+    if (recent) add(2)
 }
 
 private val hideHomeSections = Patch(
@@ -93,6 +97,8 @@ internal val imageMenuTools = Patch(
     val lpClass = "androidx.constraintlayout.widget.ConstraintLayout\$LayoutParams".toClass()
     val copyLp = lpClass.getConstructor(ViewGroup.LayoutParams::class.java)
     val lpInts = lpClass.declaredFields.filter { it.type == Int::class.javaPrimitiveType }.onEach { it.isAccessible = true }
+    val shared = lpClass.declaredFields.filter { !Modifier.isStatic(it.modifiers) && !it.type.isPrimitive && it.type != String::class.java }
+        .onEach { it.isAccessible = true }
     val rowIds = listOf("setting_image_block_show", "setting_image_block_download", "setting_image_block_download_origin", "setting_image_block_manager_wrap")
         .map { res("id", it) }.toSet()
     val getArguments = fragmentClass.getMethod("getArguments").apply { isAccessible = true }
@@ -102,7 +108,8 @@ internal val imageMenuTools = Patch(
         val root = chain.getArg(0) as View
         val args = getArguments.invoke(fragment) as? Bundle
         val wrap = root.findViewById<View>(res("id", "setting_image_block_wrap")) as? ViewGroup
-        val template = root.findViewById<View>(res("id", "setting_image_block_download")) as? TextView
+        // 첫 행은 부모 맨 위에도 매여 있어 복사하면 새 행이 맨 위로 붙는다. 위 행에만 매인 둘째 행을 복사한다.
+        val template = root.findViewById<View>(res("id", "setting_image_block_download_origin")) as? TextView
         // 이미지 주소는 인자 중 유일한 http 문자열이다.
         val url = args?.keySet()?.firstNotNullOfOrNull { args.getString(it)?.takeIf { s -> s.startsWith("http") } }
         if (wrap == null || template == null || url == null) return@after
@@ -124,6 +131,8 @@ internal val imageMenuTools = Patch(
                 setOnClickListener { onClick() }
             }
             val lp = copyLp.newInstance(template.layoutParams)
+            // 복사 생성자는 풀이 객체까지 템플릿 행과 공유해 두 행이 한 자리에 겹친다. 새 행은 자기 객체를 쓴다.
+            for (f in shared) if (f.get(lp) === f.get(template.layoutParams)) f.set(lp, f.type.getDeclaredConstructor().apply { isAccessible = true }.newInstance())
             topToBottom.setInt(lp, anchor)
             wrap.addView(row, lp as ViewGroup.LayoutParams)
             anchor = row.id
