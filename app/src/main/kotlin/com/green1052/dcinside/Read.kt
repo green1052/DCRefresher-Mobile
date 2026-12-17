@@ -10,7 +10,7 @@ import java.net.URLDecoder
 private val hideReadWidgets = Patch(
     key = "hide_read_widgets",
     title = "본문 하단 위젯 숨기기",
-    summary = "이전글, 다음글, 추천글, 뿌미 영역을 숨깁니다.",
+    summary = "이전글, 다음글, 추천글, 펌 글 영역을 숨깁니다.",
     default = false,
 ) {
     fun hide(c: Class<*>) = c.declaredConstructors.forEach { it.after { chain, _ -> collapseView(chain.thisObject as View) } }
@@ -23,7 +23,7 @@ private val hideReadWidgets = Patch(
     }
     installCollapseHooks(*(others + likes).map(::measured).distinct().toTypedArray())
     (others + likes).forEach(::hide)
-    // 뿌미 뷰는 글쓰기 화면도 쓰므로 클릭 리스너를 거는 본문 화면 진입점(UUID 인자)에서만 접는다.
+    // 펌 글 뷰는 글쓰기 화면도 쓰므로 클릭 리스너를 거는 본문 화면 진입점(UUID 인자)에서만 접는다.
     findMethod("read.pum_read_mode") {
         matcher {
             declaredClass(inflatedView("read.pum_view", "layout", "view_read_pum").name)
