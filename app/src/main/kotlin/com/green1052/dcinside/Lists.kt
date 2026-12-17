@@ -8,7 +8,7 @@ internal val hideOfficialNotices = Patch(
     summary = "갤러리 운영자 공지를 숨깁니다.",
     default = false,
 ) {
-    val postItem = "com.dcinside.app.response.PostItem".toClass()
+    val postItem = postItem()
     val name = serializedGetters(postItem, "name").first()
     val handler = findMethod("notice.gallery_handler") {
         matcher {

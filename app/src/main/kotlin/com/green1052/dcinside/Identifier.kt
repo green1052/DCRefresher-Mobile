@@ -42,13 +42,12 @@ internal val showIdentifier = Patch(
 
     fun idOf(getter: Method, model: Any?) = (model?.let { getter.invoke(it) } as? String)?.trim()?.takeIf { it.isNotEmpty() }
 
-    val models = listOf("com.dcinside.app.model.PostInfo", "com.dcinside.app.response.PostItem").map { it.toClass() }
+    val models = listOf(postInfo(), postItem())
     val nameGetters = models.associateWith { serializedGetters(it, "name") }
     val header = findMethod("identifier.post_header") {
         matcher {
-            declaredClass("com.dcinside.app.view.PostReadHeaderView")
             returnType("void")
-            paramTypes("com.dcinside.app.model.PostInfo", "boolean", "java.lang.String")
+            paramTypes(postInfo().name, "boolean", "java.lang.String")
         }
     }
     cachedLines("identifier.author_lines") {

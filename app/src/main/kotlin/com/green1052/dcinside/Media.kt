@@ -28,7 +28,7 @@ private val postMedia = Patch(
     if (!gif && !download) return@Patch
     val builder = findMethod("media.read_builder") {
         matcher {
-            paramTypes(null, "com.dcinside.app.model.PostInfo")
+            paramTypes(null, postInfo().name)
             usingStrings(listOf("inactive activity"), StringMatchType.Equals)
         }
     }

@@ -1,6 +1,7 @@
 package com.green1052.dcinside
 
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.FindClass
 import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.result.MethodData
 import org.luckypray.dexkit.wrap.DexMethod
@@ -98,3 +99,8 @@ fun findMethods(key: String, query: FindMethod.() -> Unit): List<Method> =
     cachedLines(key) {
         findMethod(query).filterNot { Modifier.isAbstract(it.modifiers) }.map { it.descriptor }
     }.map { it.toMethod() }
+
+fun findClasses(key: String, query: FindClass.() -> Unit): List<Class<*>> =
+    cachedLines(key) { findClass(query).map { it.name } }.map { it.toClass() }
+
+fun findClass(key: String, query: FindClass.() -> Unit): Class<*> = findClasses(key, query).one(key)

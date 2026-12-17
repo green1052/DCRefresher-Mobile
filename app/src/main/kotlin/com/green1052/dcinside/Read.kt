@@ -2,11 +2,10 @@ package com.green1052.dcinside
 
 import android.net.Uri
 import android.view.View
-import android.webkit.WebView
 import org.luckypray.dexkit.query.enums.StringMatchType
+import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Modifier
 import java.net.URLDecoder
-import java.util.UUID
 
 private val hideReadWidgets = Patch(
     key = "hide_read_widgets",
@@ -17,17 +16,22 @@ private val hideReadWidgets = Patch(
     fun hide(c: Class<*>) = c.declaredConstructors.forEach { it.after { chain, _ -> collapseView(chain.thisObject as View) } }
     // 측정 훅은 onMeasure를 선언한 클래스에 걸어야 하므로 상위로 올라가 찾는다.
     fun measured(c: Class<*>) = generateSequence(c) { it.superclass }.first { s -> s.declaredMethods.any { it.name == "onMeasure" } }
-    val others = listOf("com.dcinside.app.view.ReadOtherPostView").map { it.toClass() }
+    val others = listOf(inflatedView("read.other_posts", "layout", "view_read_other_posts"))
+    // 추천글 뷰는 코드로 만드는 (Context) 생성자라 XML 생성자 조건의 inflatedViews에는 걸리지 않는다.
     val likes = listOf("view_read_like_posts", "view_read_like_posts_title").flatMap { layout ->
-        Dex.cached("read_like_posts.$layout") {
-            findMethod { matcher { name("<init>"); usingNumbers(res("layout", layout)) } }.map { it.className }.distinct().joinToString("\n")
-        }.lines().filter(String::isNotEmpty).map { it.toClass() }
+        findClasses("read_like_posts.$layout") { matcher { addMethod { name("<init>"); usingNumbers(res("layout", layout)) } } }
     }
     installCollapseHooks(*(others + likes).map(::measured).distinct().toTypedArray())
     (others + likes).forEach(::hide)
-    // 뿌미 뷰는 글쓰기 화면도 쓰므로 본문 화면(setReadMode)에서만 접는다.
-    "com.dcinside.app.view.PostReadPumView".toClass().getDeclaredMethod("setReadMode", UUID::class.java)
-        .after { chain, _ -> collapseView(chain.thisObject as View) }
+    // 뿌미 뷰는 글쓰기 화면도 쓰므로 클릭 리스너를 거는 본문 화면 진입점(UUID 인자)에서만 접는다.
+    findMethod("read.pum_read_mode") {
+        matcher {
+            declaredClass(inflatedView("read.pum_view", "layout", "view_read_pum").name)
+            returnType("void")
+            paramTypes("java.util.UUID")
+            addInvoke { paramTypes("android.view.View", null) }
+        }
+    }.after { chain, _ -> collapseView(chain.thisObject as View) }
     likes.forEach { c ->
         // 추천글은 숨겨도 네트워크 요청을 하므로 받아오는 함수 자체를 비운다.
         c.declaredMethods.filter {
@@ -69,15 +73,20 @@ private val cleanLinks = Patch(
     title = "링크 추적 매개변수 제거",
     summary = "클릭한 링크에서 추적 매개변수를 뺍니다.",
 ) {
-    val content = "com.dcinside.app.wv.VideoEnabledWebView".toClass()
-        .getDeclaredMethod("getContentClient").apply { isAccessible = true }.returnType
-    val body = content.getDeclaredMethod("shouldOverrideUrlLoading", WebView::class.java, String::class.java)
-    val opener = findMethod("link.opener") {
+    // 링크를 여는 함수. 본문 WebView의 URL 처리기는 정적 헬퍼를 거쳐 이를 호출한다.
+    // 중첩된 invoke 매처에서는 usingStrings가 맞지 않으므로 안쪽은 모양만 본다.
+    fun MethodMatcher.linkOpener(withStrings: Boolean) {
+        modifiers(Modifier.STATIC)
+        returnType("boolean")
+        paramTypes(null, "java.lang.String")
+        if (withStrings) usingStrings(listOf("mailto:", "intent:", "market://details?id="))
+    }
+    val opener = findMethod("link.opener") { matcher { linkOpener(true) } }
+    val body = findMethod("link.web_client") {
         matcher {
-            modifiers(Modifier.STATIC)
-            returnType("boolean")
-            paramTypes(null, "java.lang.String")
-            usingStrings(listOf("mailto:", "intent:", "market://details?id="))
+            name("shouldOverrideUrlLoading")
+            paramTypes("android.webkit.WebView", "java.lang.String")
+            addInvoke { addInvoke { linkOpener(false) } }
         }
     }
     listOf(body, opener).hookAll { chain ->

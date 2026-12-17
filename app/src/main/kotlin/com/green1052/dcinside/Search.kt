@@ -19,45 +19,34 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
-private fun searchAdapter(): Class<*> = Dex.cached("search.adapter") {
-    findMethod {
-        matcher {
-            name("onCreateViewHolder")
-            paramTypes("android.view.ViewGroup", "int")
-            usingNumbers(res("layout", "view_search_more"))
-            usingNumbers(res("layout", "view_serpos"))
-        }
-    }.one("search.adapter").className
-}.toClass()
+private fun searchAdapter(): Class<*> = findMethod("search.adapter") {
+    matcher {
+        name("onCreateViewHolder")
+        paramTypes("android.view.ViewGroup", "int")
+        usingNumbers(res("layout", "view_search_more"))
+        usingNumbers(res("layout", "view_serpos"))
+    }
+}.declaringClass
 
 private fun searchStarterWithFragment(adapter: Class<*>): Pair<Method, Class<*>> =
-    cachedLines("search.starter") {
-        findMethod {
-            matcher {
-                returnType("void")
-                paramTypes("int", "boolean")
-                addInvoke {
-                    paramCount(11)
-                    paramTypes(
-                        "java.lang.String", "java.lang.String", "int", null, "java.lang.CharSequence",
-                        "java.lang.String", "com.dcinside.app.response.PostHead", null, "java.lang.String",
-                        null, "java.lang.String",
-                    )
-                }
+    findMethods("search.starter") {
+        matcher {
+            returnType("void")
+            paramTypes("int", "boolean")
+            addInvoke {
+                paramCount(11)
+                paramTypes(
+                    "java.lang.String", "java.lang.String", "int", null, "java.lang.CharSequence",
+                    "java.lang.String", null, null, "java.lang.String", null, "java.lang.String",
+                )
             }
-        }.map { it.descriptor }
-    }.map { it.toMethod() }
-        .single { m -> m.declaringClass.declaredFields.any { it.type == adapter } }
+        }
+    }.single { m -> m.declaringClass.declaredFields.any { it.type == adapter } }
         .let { it to it.declaringClass }
 
-private fun searchResponseFilter(adapter: Class<*>): Method = Dex.cached("search.response_filter") {
-    findMethod {
-        matcher {
-            declaredClass(adapter.name)
-            paramTypes(null, "java.lang.String", "java.lang.String", null, "int", "com.dcinside.app.response.PostHead")
-        }
-    }.one("search.response_filter").descriptor
-}.toMethod()
+private fun searchResponseFilter(adapter: Class<*>): Method = findMethod("search.response_filter") {
+    matcher { declaredClass(adapter.name); paramTypes(null, "java.lang.String", "java.lang.String", null, "int", null) }
+}
 
 internal fun listResponse(): Class<*> = searchResponseFilter(searchAdapter()).parameterTypes[0]
 
@@ -100,16 +89,14 @@ private val gallogFetcher by lazy { Executors.newSingleThreadExecutor() }
 @Volatile private var typeSpinner = WeakReference<AdapterView<*>>(null)
 @Volatile private var typeCount = 0
 private var cachedTypeArrays: List<Array<String>>? = null
-private val clearableEditText by lazy { "com.dcinside.app.view.ClearableEditText".toClass() }
 private val nickRegex = Regex("""<strong class="nick_name">(.*?)</strong>""")
 
 private fun typeArrays(): List<Array<String>>? = cachedTypeArrays ?: runCatching {
     listOf("search_type", "search_type_nc").map { app.resources.getStringArray(res("array", it)) }
 }.onFailure { log("dcinside: search type arrays") }.getOrNull()?.also { cachedTypeArrays = it }
 
-private fun typedText(spinner: AdapterView<*>): String? {
-    val cls = clearableEditText
-    fun find(v: View): EditText? = if (cls.isInstance(v)) v as? EditText
+private fun typedText(editText: Class<*>, spinner: AdapterView<*>): String? {
+    fun find(v: View): EditText? = if (editText.isInstance(v)) v as? EditText
         else (v as? ViewGroup)?.let { g -> (0 until g.childCount).firstNotNullOfOrNull { find(g.getChildAt(it)) } }
     return find(spinner.rootView)?.text?.toString()?.trim()
 }
@@ -121,11 +108,13 @@ internal val searchByIdentifier = Patch(
 ) {
     val adapter = searchAdapter()
     val (starter, fragment) = searchStarterWithFragment(adapter)
-    val postItem = "com.dcinside.app.response.PostItem".toClass()
+    val postItem = postItem()
     val userId = serializedGetters(postItem, "user_id").first()
     val ip = serializedGetters(postItem, "ip").first()
     val filter = searchResponseFilter(adapter)
     val gallList = serializedGetters(filter.parameterTypes[0], "gall_list").first()
+    // 지우기 단추가 있는 검색창. DexKit 조회는 패치 설치 중에만 할 수 있으므로 여기서 찾아둔다.
+    val clearableEditText = inflatedView("search.clearable_edit_text", "drawable", "btn_release")
     val typeS = Dex.cached("search.type_enum") {
         methodData(starter).invokes.first { it.paramCount == 11 }.paramTypeNames[3]
     }.toClass()
@@ -205,7 +194,7 @@ internal val searchByIdentifier = Patch(
                 typeCount + 1 -> "ip"
                 else -> ""
             }
-            val text = if (kind.isEmpty() || spinner == null) null else typedText(spinner)
+            val text = if (kind.isEmpty() || spinner == null) null else typedText(clearableEditText, spinner)
             if (text.isNullOrEmpty()) {
                 identifier = null
                 return@hook chain.proceed()

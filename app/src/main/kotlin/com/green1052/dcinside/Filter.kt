@@ -90,7 +90,7 @@ internal val filterContent = Patch(
     }
     fun str(getter: Method?, item: Any) = getter?.invoke(item) as? String ?: ""
 
-    val item = "com.dcinside.app.response.PostItem".toClass()
+    val item = postItem()
     val pName = serializedGetters(item, "name").first()
     val pId = serializedGetters(item, "user_id").first()
     val pIp = serializedGetters(item, "ip").first()
@@ -111,12 +111,12 @@ internal val filterContent = Patch(
     }
     val reply = commentLine.parameterTypes[0]
     fun Method.open(): Method = apply { isAccessible = true }
-    val rName = reply.getMethod("getName").open()
+    val rName = serializedGetters(reply, "name").first()
     val rId = serializedGetters(reply, "user_id").first()
     val rIp = serializedGetters(reply, "ipData").first()
     val rText = if (rules.any { it.kind == null }) serializedGetters(reply, "comment_memo").first() else null
     // 단콘, 더블콘 조각은 DcconPiece를 돌려주는 getter로 붙어 있다. 조각 번호 getter는 이름이 없으므로 문자열 getter를 모두 대조한다.
-    val piece = if (rules.any { it.kind == "dccon" }) "com.dcinside.app.dccon.DcconPiece".toClass() else null
+    val piece = if (rules.any { it.kind == "dccon" }) findClass("model.dccon_piece") { matcher { usingStrings("isDcconGroupBlocked") } } else null
     val rDccon = piece?.let { listOf(serializedGetters(reply, "dccon_detail_idx").first(), serializedGetters(reply, "dccon").first()) }
     val pieces = piece?.let { p ->
         reply.declaredMethods.filter { it.parameterTypes.isEmpty() }.flatMap { m ->

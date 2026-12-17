@@ -114,10 +114,10 @@ private val hideAdViews = Patch(
     title = "본문 광고 영역 숨기기",
     summary = "본문과 댓글의 빈 광고 영역을 숨깁니다.",
 ) {
-    listOf(
-        "PostReadImageAdView", "PostReadCommentBottomAdView",
-        "PostReadCommentCenterAdView", "PostReadCommentTopAdView",
-    ).flatMap { "com.dcinside.app.view.$it".toClass().declaredConstructors.asList() }.forEach {
+    // 댓글 사이·위·아래 광고는 divider 레이아웃을, 본문 이미지 광고는 높이 dimen을 쓰는 생성자로 찾는다.
+    val views = inflatedViews("ad.comment_views", "layout", "view_ad_divider_container") +
+        inflatedViews("ad.image_view", "dimen", "image_ad")
+    views.flatMap { it.declaredConstructors.asList() }.forEach {
         it.after { chain, _ -> collapseView(chain.thisObject as View) }
     }
     installCollapseHooks()
