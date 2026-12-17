@@ -49,9 +49,8 @@ dependencies {
     implementation(libs.dexkit)
 
     implementation(platform(libs.compose.bom))
-    implementation(libs.miuix.ui)
-    implementation(libs.miuix.preference)
-    implementation(libs.miuix.icons)
+    implementation(libs.compose.material3)
+    implementation(libs.compose.material.icons.core)
     implementation(libs.activity.compose)
     implementation(libs.androidx.core.ktx)
 

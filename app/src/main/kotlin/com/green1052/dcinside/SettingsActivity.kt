@@ -11,19 +11,40 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -37,32 +58,13 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.content.edit
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.net.toUri
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Button
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.Scaffold
-import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.extended.ChevronForward
-import top.yukonga.miuix.kmp.icon.extended.Search
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
-import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
-import top.yukonga.miuix.kmp.window.WindowDialog
 import java.lang.ref.WeakReference
 
 class SettingsActivity : ComponentActivity() {
@@ -115,7 +117,7 @@ class SettingsActivity : ComponentActivity() {
         }
         enableEdgeToEdge()
         setContent {
-            MiuixTheme(controller = remember { ThemeController(ColorSchemeMode.System) }) { Screen() }
+            MaterialTheme(colorScheme = if (isSystemInDarkTheme()) darkColorScheme() else lightColorScheme()) { Screen() }
         }
         current = WeakReference(this)
         refresh()
@@ -166,12 +168,18 @@ class SettingsActivity : ComponentActivity() {
                 if (patches.isEmpty()) null else g to patches
             }
         }
-        val scroll = MiuixScrollBehavior()
         Scaffold(
-            topBar = { TopAppBar(title = "DCRefresher Mobile", subtitle = "디시인사이드 개선 모듈", scrollBehavior = scroll) },
+            topBar = {
+                TopAppBar(title = {
+                    Column {
+                        Text("DCRefresher Mobile")
+                        Text("디시인사이드 개선 모듈", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                })
+            },
         ) { padding ->
             LazyColumn(
-                Modifier.fillMaxHeight().nestedScroll(scroll.nestedScrollConnection),
+                Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = padding.calculateTopPadding(), bottom = padding.calculateBottomPadding() + 24.dp),
             ) {
                 item { Status(rev) }
@@ -187,20 +195,14 @@ class SettingsActivity : ComponentActivity() {
             }
         }
         dialog?.let { d ->
-            WindowDialog(show = true, summary = d.message, onDismissRequest = { dialog = null }) {
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (d.confirm != null) TextButton("취소", { dialog = null }, Modifier.weight(1f))
-                    TextButton(
-                        d.confirm ?: "확인",
-                        onClick = {
-                            dialog = null
-                            d.onConfirm()
-                        },
-                        modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                    )
-                }
-            }
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                text = { Text(d.message) },
+                confirmButton = {
+                    TextButton(onClick = { dialog = null; d.onConfirm() }) { Text(d.confirm ?: "확인") }
+                },
+                dismissButton = { if (d.confirm != null) TextButton(onClick = { dialog = null }) { Text("취소") } },
+            )
         }
     }
 
@@ -209,11 +211,11 @@ class SettingsActivity : ComponentActivity() {
         val info = remember(rev) {
             service?.let { runCatching { "${it.frameworkName} ${it.frameworkVersion}, API ${it.apiVersion}" }.getOrNull() }
         }
-        Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            BasicComponent(
-                title = if (info != null) "프레임워크 연결됨" else "프레임워크 미연결",
-                summary = info ?: "모듈을 활성화하세요.",
-                startAction = { Dot(if (info != null) OK_COLOR else ERROR_COLOR) },
+        OutlinedCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            ListItem(
+                headlineContent = { Text(if (info != null) "프레임워크 연결됨" else "프레임워크 미연결") },
+                supportingContent = { Text(info ?: "모듈을 활성화하세요.") },
+                leadingContent = { Dot(if (info != null) OK_COLOR else ERROR_COLOR) },
             )
         }
     }
@@ -225,18 +227,20 @@ class SettingsActivity : ComponentActivity() {
         val inScope = remember(rev) { runCatching { TARGET_PACKAGE in s.scope }.getOrDefault(false) }
         val running = remember(rev) { runCatching { s.runningTargets.any { it.processName == TARGET_PACKAGE } }.getOrDefault(false) }
         val bitmap = remember(rev) { icon() }
-        Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            BasicComponent(
-                title = TARGET_NAME,
-                summary = listOfNotNull(
-                    pkg?.versionName?.let { "v$it" } ?: "미설치",
-                    if (inScope) "범위 포함" else "범위 제외",
-                    "실행 중".takeIf { running },
-                ).joinToString(", ") + "\n설정 변경 시 앱이 자동 종료됩니다.",
-                startAction = {
-                    bitmap?.let { Image(it, null, Modifier.padding(end = 14.dp).size(44.dp)) }
+        OutlinedCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            ListItem(
+                headlineContent = { Text(TARGET_NAME) },
+                supportingContent = {
+                    Text(
+                        listOfNotNull(
+                            pkg?.versionName?.let { "v$it" } ?: "미설치",
+                            if (inScope) "범위 포함" else "범위 제외",
+                            "실행 중".takeIf { running },
+                        ).joinToString(", ") + "\n설정 변경 시 앱이 자동 종료됩니다."
+                    )
                 },
-                endActions = { Dot(if (inScope) OK_COLOR else ERROR_COLOR) },
+                leadingContent = { bitmap?.let { Image(it, null, Modifier.size(44.dp)) } },
+                trailingContent = { Dot(if (inScope) OK_COLOR else ERROR_COLOR) },
             )
             if (!inScope && pkg != null) Button(
                 onClick = {
@@ -246,23 +250,19 @@ class SettingsActivity : ComponentActivity() {
                     })
                 },
                 modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                colors = ButtonDefaults.buttonColorsPrimary(),
-            ) { Text("범위에 추가", color = MiuixTheme.colorScheme.onPrimary) }
+            ) { Text("범위에 추가") }
         }
     }
 
     @Composable
     private fun SearchField() {
-        TextField(
+        OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            label = "기능 검색",
-            useLabelAsPlaceholder = true,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp).fillMaxWidth(),
+            placeholder = { Text("기능 검색") },
             singleLine = true,
-            leadingIcon = {
-                Icon(MiuixIcons.Search, null, Modifier.padding(start = 14.dp, end = 6.dp), tint = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-            },
+            leadingIcon = { Icon(Icons.Default.Search, null) },
         )
     }
 
@@ -274,16 +274,15 @@ class SettingsActivity : ComponentActivity() {
             edits
             group.patches.count { p.getBoolean(it.key, it.default) }
         }
-        val arrow by animateFloatAsState(if (open) 90f else 0f, label = "arrow")
-        Card(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-            BasicComponent(
-                title = group.title,
-                summary = "$on/${group.patches.size}",
-                onClick = { if (!expanded.remove(id)) expanded += id },
-                onClickLabel = if (open) "접기" else "펼치기",
-                endActions = {
-                    Icon(MiuixIcons.ChevronForward, null, Modifier.rotate(arrow), tint = MiuixTheme.colorScheme.onSurfaceVariantActions)
+        val arrow by animateFloatAsState(if (open) 180f else 0f, label = "arrow")
+        OutlinedCard(Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            ListItem(
+                headlineContent = { Text(group.title) },
+                supportingContent = { Text("$on/${group.patches.size}") },
+                modifier = Modifier.clickable(onClickLabel = if (open) "접기" else "펼치기") {
+                    if (!expanded.remove(id)) expanded += id
                 },
+                trailingContent = { Icon(Icons.Default.ArrowDropDown, null, Modifier.rotate(arrow)) },
             )
             AnimatedVisibility(open) {
                 Column { patches.forEach { PatchRow(p, it, rev) } }
@@ -294,49 +293,45 @@ class SettingsActivity : ComponentActivity() {
     @Composable
     private fun PatchRow(p: SharedPreferences, patch: Patch, rev: Int) {
         val on = run { edits; p.getBoolean(patch.key, patch.default) }
-        SwitchPreference(
+        SwitchRow(
+            title = patch.title,
+            summary = patch.summary.ifEmpty { null },
             checked = on,
-            onCheckedChange = {
+            onChange = {
                 p.edit { putBoolean(patch.key, it) }
                 edits++
             },
-            title = patch.title,
-            summary = patch.summary.ifEmpty { null },
         )
         AnimatedVisibility(on && patch.options.isNotEmpty()) {
             Column(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 10.dp)
-                    .clip(RoundedCornerShape(16.dp)).background(MiuixTheme.colorScheme.surfaceContainerHigh)
+                    .clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .padding(vertical = 4.dp),
             ) {
                 for (opt in patch.options) when (val def = opt.default) {
-                    is Boolean -> {
-                        val checked = run { edits; p.getBoolean(opt.key, def) }
-                        SwitchPreference(
-                            checked = checked,
-                            onCheckedChange = {
-                                p.edit { putBoolean(opt.key, it) }
-                                edits++
-                            },
-                            title = opt.title,
-                        )
-                    }
+                    is Boolean -> SwitchRow(
+                        title = opt.title,
+                        checked = run { edits; p.getBoolean(opt.key, def) },
+                        onChange = {
+                            p.edit { putBoolean(opt.key, it) }
+                            edits++
+                        },
+                    )
                     is String -> {
                         var text by remember(opt.key, rev) { mutableStateOf(pendingText[opt.key] ?: p.getString(opt.key, def).orEmpty()) }
                         Text(
                             opt.title,
                             Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            style = MiuixTheme.textStyles.footnote1,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelMedium,
                         )
-                        TextField(
+                        OutlinedTextField(
                             value = text,
                             onValueChange = {
                                 text = it
                                 pendingText[opt.key] = it
                             },
-                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
-                            singleLine = false,
+                            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp).fillMaxWidth(),
                         )
                     }
                 }
@@ -348,12 +343,10 @@ class SettingsActivity : ComponentActivity() {
     private fun Footer() {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             TextButton(
-                "앱 정보",
                 onClick = { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$TARGET_PACKAGE".toUri())) },
                 modifier = Modifier.weight(1f),
-            )
+            ) { Text("앱 정보") }
             TextButton(
-                "초기화",
                 onClick = {
                     val p = prefs ?: return@TextButton
                     dialog = Dialog("$TARGET_NAME 설정을 초기화할까요?", "초기화") {
@@ -364,7 +357,7 @@ class SettingsActivity : ComponentActivity() {
                     }
                 },
                 modifier = Modifier.weight(1f),
-            )
+            ) { Text("초기화") }
         }
     }
 
@@ -373,13 +366,26 @@ class SettingsActivity : ComponentActivity() {
         Text(
             text,
             Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-            color = MiuixTheme.colorScheme.onBackgroundVariant,
-            style = MiuixTheme.textStyles.body2,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium,
         )
     }
 
     @Composable
     private fun Dot(color: Color) {
-        Box(Modifier.padding(end = 14.dp).size(10.dp).clip(CircleShape).background(color))
+        Box(Modifier.padding(3.dp).size(10.dp).clip(CircleShape).background(color))
+    }
+
+    // 행 전체가 스위치 역할을 한다. 스위치 자체는 입력을 받지 않아 두 번 토글되지 않는다.
+    @Composable
+    private fun SwitchRow(title: String, summary: String? = null, checked: Boolean, onChange: (Boolean) -> Unit) {
+        ListItem(
+            headlineContent = { Text(title) },
+            supportingContent = { summary?.let { Text(it) } },
+            trailingContent = { Switch(checked = checked, onCheckedChange = null) },
+            // 기본 컨테이너 색은 불투명하므로 옵션 패널 색이 비치도록 투명하게 둔다.
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onChange),
+        )
     }
 }
