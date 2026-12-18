@@ -49,18 +49,16 @@ internal val showIdentifier = Patch(
 
     val models = listOf(postInfo(), postItem())
     val nameGetters = models.associateWith { serializedGetters(it, "name") }
-    val header = findMethod("identifier.post_header") {
-        matcher {
-            returnType("void")
-            paramTypes(postInfo().name, "boolean", "java.lang.String")
-        }
-    }
+    // 글쓴이 줄을 꾸미는 함수(TextView를 받아 SpannableStringBuilder를 만든다)와 이름 getter를 같이 부르는 함수.
+    // 머리글 bind 함수를 거치면 버전마다 인자가 늘어 찾기가 깨지므로 모양으로 직접 찾는다.
     cachedLines("identifier.author_lines") {
-        val span = methodData(header).invokes.single {
-            it.returnTypeName == "android.text.SpannableStringBuilder" && it.paramTypeNames.firstOrNull() == "android.widget.TextView"
-        }.descriptor
         nameGetters.values.flatten().flatMap { getter ->
-            findMethod { matcher { addInvoke(span); addInvoke(methodData(getter).descriptor) } }.map { it.descriptor }
+            findMethod { matcher { addInvoke(methodData(getter).descriptor) } }
+                .filter { m ->
+                    m.invokes.any {
+                        it.returnTypeName == "android.text.SpannableStringBuilder" && it.paramTypeNames.firstOrNull() == "android.widget.TextView"
+                    }
+                }.map { it.descriptor }
         }.distinct().ifEmpty { error("identifier.author_lines: no match") }
     }.forEach { line ->
         val method = line.toMethod()
@@ -147,7 +145,9 @@ internal fun styleBadges() {
         val styled = applyBadgeSpans(text) ?: return@hook chain.proceed()
         val tv = chain.thisObject as TextView
         if (tv.id == replyIp || tv.id == replyMoreIp) {
-            tv.maxWidth = tv.resources.displayMetrics.widthPixels / 2
+            // 화면 절반까지 허용하면 긴 통신사명이 닉네임 칸을 밀어내 행을 넘긴다. 140dp까지만 넓어지고 나머지는 말줄임한다.
+            val metrics = tv.resources.displayMetrics
+            tv.maxWidth = minOf(metrics.widthPixels / 2, (140 * metrics.density).toInt())
             tv.ellipsize = TextUtils.TruncateAt.END
         }
         chain.proceedWithArg(0, styled)
